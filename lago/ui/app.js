@@ -6053,11 +6053,20 @@ views.orchestrator = (root, alive) => {
           h("p", { class: "help" }, CHIME_HINTS[c.id] || ""))));
       const modelSelect = h("select", { id: "l-model", class: "select", onchange: (e) => { model = e.target.value; modelHelp.textContent = MODEL_NOTES[model] || ""; } },
         data.models.map((m) => h("option", { value: m, selected: m === model }, m[0].toUpperCase() + m.slice(1))));
-      const voiceSelect = h("select", { id: "v-voice", class: "select", onchange: (e) => { v.voice = e.target.value; } },
-        data.voices.map((o) => h("option", { value: o.id, selected: o.id === v.voice }, o.label)));
-      const fallbackSelect = h("select", { id: "v-fallback", class: "select", onchange: (e) => { v.fallback = e.target.value; } },
-        h("option", { value: "", selected: !v.fallback }, "None"),
-        data.voices.filter((o) => o.offline).map((o) => h("option", { value: o.id, selected: o.id === v.fallback }, o.label)));
+      // "Portuguese voices only" hides the others, bar the one chosen; a Portuguese voice brings its language.
+      const shown = (o, chosen) => v.pt_only === false || (o.language || "").startsWith("pt") || o.id === chosen;
+      const voiceSelect = h("select", { id: "v-voice", class: "select", onchange: (e) => {
+        v.voice = e.target.value;
+        const spoken = data.voices.find((o) => o.id === v.voice)?.language;
+        if (spoken && spoken !== (v.language || "")) { v.language = spoken; languageSelect.value = spoken; }
+      } });
+      const fallbackSelect = h("select", { id: "v-fallback", class: "select", onchange: (e) => { v.fallback = e.target.value; } });
+      const listVoices = () => {
+        fill(voiceSelect, data.voices.filter((o) => shown(o, v.voice)).map((o) => h("option", { value: o.id, selected: o.id === v.voice }, o.label)));
+        fill(fallbackSelect, h("option", { value: "", selected: !v.fallback }, "None"),
+          data.voices.filter((o) => o.offline && shown(o, v.fallback)).map((o) => h("option", { value: o.id, selected: o.id === v.fallback }, o.label)));
+      };
+      listVoices();
       const effectSelect = h("select", { id: "v-effect", class: "select", onchange: (e) => { v.effect = e.target.value; } },
         data.effects.map((o) => h("option", { value: o.id, selected: o.id === v.effect }, o.label)));
       const languageSelect = h("select", { id: "v-language", class: "select", onchange: (e) => { v.language = e.target.value; } },
@@ -6103,6 +6112,7 @@ views.orchestrator = (root, alive) => {
         h("div", { class: "inline-row", style: "grid-template-columns:1fr 1fr" },
           soundField("v-wake-sound", "When he starts listening", "wake_sound"),
           soundField("v-sent-sound", "When he's heard you", "sent_sound")),
+        switchRow("Portuguese voices only", v.pt_only !== false, (on) => { v.pt_only = on; listVoices(); }),
         h("div", { class: "inline-row", style: "grid-template-columns:2fr 2fr 1fr 1fr" }, field("Voice", voiceSelect),
           field("When it's offline", fallbackSelect), field("Speed", rate), field("Volume %", volume)),
         h("div", { class: "inline-row", style: "grid-template-columns:1fr 1fr" },

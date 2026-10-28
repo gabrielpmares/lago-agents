@@ -45,11 +45,20 @@ TTS_PYTHON = TTS_DIR / "tts" / "bin" / "python"
 KOKORO_MODEL = TTS_DIR / "kokoro" / "kokoro-v1.0.onnx"
 PIPER_DIR = TTS_DIR / "piper"
 
-EDGE_VOICES = {"edge:en-GB-RyanNeural": "Ryan (British, online)",
+EDGE_VOICES = {"edge:pt-PT-DuarteNeural": "Duarte (Portugal, online)",
+               "edge:pt-PT-RaquelNeural": "Raquel (Portugal, online)",
+               "edge:pt-BR-AntonioNeural": "Antonio (Brazil, online)",
+               "edge:pt-BR-FranciscaNeural": "Francisca (Brazil, online)",
+               "edge:pt-BR-ThalitaMultilingualNeural": "Thalita (Brazil, online)",
+               "edge:en-GB-RyanNeural": "Ryan (British, online)",
                "edge:en-US-AndrewMultilingualNeural": "Andrew (American, online)",
                "edge:en-US-AvaMultilingualNeural": "Ava (American, online)"}
-# Every English voice in voices-v1.0.bin, British then American, men then women.
-KOKORO_VOICES = {"kokoro:bm_george": "George (British, offline)",
+# Kokoro's Portuguese voices (pronounced as in Portugal, languages.py's "pt"), then every
+# English voice in voices-v1.0.bin, British then American, men then women.
+KOKORO_VOICES = {"kokoro:pm_alex@pt": "Alex (Portugal, offline)",
+                 "kokoro:pm_santa@pt": "Santa (Portugal, offline)",
+                 "kokoro:pf_dora@pt": "Dora (Portugal, offline)",
+                 "kokoro:bm_george": "George (British, offline)",
                  "kokoro:bm_lewis": "Lewis (British, offline)",
                  "kokoro:bm_daniel": "Daniel (British, offline)",
                  "kokoro:bm_fable": "Fable (British, offline)",
@@ -78,7 +87,7 @@ KOKORO_VOICES = {"kokoro:bm_george": "George (British, offline)",
                  "kokoro:af_jessica": "Jessica (American, offline)",
                  "kokoro:af_river": "River (American, offline)"}
 # Piper's voices (speak.py), each a model file in PIPER_DIR that voice_setup.py downloads.
-PIPER_VOICES = {"piper:pt_BR-cadu-medium": "Cadu (Portuguese, offline)"}
+PIPER_VOICES = {"piper:pt_BR-cadu-medium": "Cadu (Brazil, offline)"}
 ESPEAK_VOICES = {"English (America)": "eSpeak (synthetic, offline)"}
 # macOS's own voices, offline (`say`); the ones every Mac has in English.
 SAY_VOICES = {"say:Samantha": "Samantha (macOS, offline)", "say:Daniel": "Daniel (macOS, offline)",
@@ -102,6 +111,7 @@ EFFECTS = {"": "None", "ai-assistant": "AI assistant", "retro-computer": "Retro 
            "gramophone": "Old gramophone", "megaphone": "Megaphone", "dream": "Dream"}
 DEFAULTS = {"enabled": True, "voice": "kokoro:bm_george", "fallback": "kokoro:bm_lewis",
             "effect": "retro-computer", "language": languages.ENGLISH, "rate": 0, "volume": 100, "greet": True, "talk": True, "chime": True, "quiet_from": "", "quiet_to": "",
+            "pt_only": True,  # the settings list only the Portuguese voices (and the one chosen)
             "wake": False, "wake_phrase": "Hey Lago", "wake_personas": True, "wake_sound": "soft",
             "sent_sound": "blip",
             # The chime before each announcement, by what kind of news it is (CATEGORIES).
@@ -139,7 +149,8 @@ PHRASES = {
 DEFAULTS["kinds_known"] = list(PHRASES)
 
 def voices():
-    """The voices that can speak here. `offline` ones can be the fallback."""
+    """The voices that can speak here, Portuguese first, each with the `language` it speaks.
+    `offline` ones can be the fallback."""
     found = []
     if TTS_PYTHON.exists():
         found += [{"id": vid, "label": label, "offline": False} for vid, label in EDGE_VOICES.items()]
@@ -152,7 +163,9 @@ def voices():
         found += [{"id": vid, "label": label, "offline": True} for vid, label in ESPEAK_VOICES.items()]
     if shutil.which("say") and sys.platform == "darwin":
         found += [{"id": vid, "label": label, "offline": True} for vid, label in SAY_VOICES.items()]
-    return found
+    for v in found:
+        v["language"] = languages.of(v["id"])
+    return sorted(found, key=lambda v: not v["language"].startswith("pt"))
 
 
 def _say_listing():
@@ -456,14 +469,19 @@ def say(text, voice=None, category="progress"):
     available = [v["id"] for v in voices()]
     if not available:
         return False
-    # Without his own voice here (a Mac without Kokoro), one of the same sex: Marina doesn't
-    # get Daniel, nor Chip Samantha.
+    # Without his own voice here (a Mac without Kokoro), one of the same sex and language:
+    # Marina doesn't get Daniel, nor Chip Samantha, nor George Duarte.
     woman = languages.woman(voice["voice"])
+    same = [v for v in available if languages.woman(v) == woman]
     chosen = voice["voice"] if voice["voice"] in available else \
-        next((v for v in available if languages.woman(v) == woman), available[0])
+        next((v for v in same if languages.of(v) == languages.of(voice["voice"])), (same or available)[0])
     language = languages.chosen(voice)
     fallback = voice.get("fallback") if voice.get("fallback") in available else ""
-    if language and KOKORO_MODEL.exists() and TTS_PYTHON.exists():
+    if language and languages.of(chosen) == language and KOKORO_MODEL.exists() and TTS_PYTHON.exists():
+        # A voice already in the language stays (Duarte for pt-pt), with a fallback in it too.
+        if languages.of(fallback) != language:
+            fallback = languages.voice_for(chosen, language)
+    elif language and KOKORO_MODEL.exists() and TTS_PYTHON.exists():
         # Another language: the persona's own voice for it, or Kokoro's, whoever he speaks
         # with in English; Kokoro's is the fallback.
         abroad = personas.voice_abroad(voice.get("persona") or personas.current(config), language)

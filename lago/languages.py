@@ -33,7 +33,8 @@ LANGUAGES = {
 }
 ENGLISH = ""
 # The online and system voices, by sex (Kokoro's ids say it: am_ a man, af_ a woman).
-WOMEN = ("edge:en-US-AvaMultilingualNeural", "say:Samantha", "say:Karen")
+WOMEN = ("edge:en-US-AvaMultilingualNeural", "edge:pt-PT-RaquelNeural", "edge:pt-BR-FranciscaNeural",
+         "edge:pt-BR-ThalitaMultilingualNeural", "say:Samantha", "say:Karen")
 # Speakers Kokoro has in English and in other languages: they stay with whoever had them.
 ENGLISH_SPEAKERS = ("santa",)
 
@@ -204,12 +205,23 @@ def woman(voice_id):
     return voice_id in WOMEN
 
 
+def of(voice_id):
+    """The language `voice_id` speaks (a LANGUAGES code), or ENGLISH: Kokoro's after its @
+    ("kokoro:pm_alex@pt"), Edge's and Piper's from its locale ("edge:pt-PT-…", "piper:pt_BR-…")."""
+    engine, _, name = (voice_id or "").partition(":")
+    for code, lang in LANGUAGES.items():
+        if (name.partition("@")[2] == lang["kokoro"] if engine == "kokoro"
+                else name.replace("_", "-").startswith(lang["tag"] + "-")):
+            return code
+    return ENGLISH
+
+
 def voice_for(voice_id, code):
     """The Kokoro voice that speaks `code` in place of `voice_id`, as "kokoro:<voice>@<eSpeak
     language>" (speak.py reads the language from after the @): the same speaker if Kokoro
     has him in that language, else the first of the same sex, else the first there is."""
     lang = LANGUAGES[code]
-    speaker = voice_id.rpartition("_")[2].lower()
+    speaker = voice_id.partition("@")[0].rpartition("_")[2].lower()
     same_sex, other = ((lang["women"], lang["men"]) if woman(voice_id) else (lang["men"], lang["women"]))
     named = [v for v in same_sex + other if v.endswith(f"_{speaker}")]
     # Santa is Lago's own voice in English too: Chip and Atlas take another, where there is one.

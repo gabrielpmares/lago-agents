@@ -1804,6 +1804,7 @@ class Api:
             raise ApiError(f"Unknown language {clean['language']!r}")
         clean["enabled"], clean["chime"] = bool(clean["enabled"]), bool(clean["chime"])
         clean["wake"], clean["wake_personas"] = bool(clean["wake"]), bool(clean["wake_personas"])
+        clean["pt_only"] = bool(clean["pt_only"])
         for key in ("wake_sound", "sent_sound"):
             if clean[key] not in voice.WAKE_SOUNDS:
                 raise ApiError(f"Unknown sound {clean[key]!r}")
@@ -1852,8 +1853,10 @@ class Api:
     def test_voice(self, settings=None, kind="done"):
         config = config_store.load()
         current = {**voice.settings(config), **(settings or {})}
+        # A Portuguese voice with English chosen tests in its own language, not English words.
+        current["language"] = current.get("language") or languages.of(current.get("voice"))
         project = next(iter(config["projects"].values()), {}).get("name", "your project")
-        if not voice.say(voice.phrase(config, kind, project), current, voice.KIND_CATEGORY.get(kind, "progress")):
+        if not voice.say(voice.phrase({**config, "voice": current}, kind, project), current, voice.KIND_CATEGORY.get(kind, "progress")):
             raise ApiError("No voice is installed: install Lago's voices in his settings.")
         return {"ok": True, "message": "Speaking…"}
 
