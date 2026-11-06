@@ -626,6 +626,16 @@ session and weekly use.
   behave the same on any account and can resume each other's sessions. Lago starts an
   agent with `CLAUDE_CONFIG_DIR` pointing there; **Log In** runs `claude auth login` for
   it in a terminal in the app.
+- **A token instead of a login** (an account's ⋯ menu, *Use a Token*): logins can expire
+  and ask you to log in again. *Use a Token* runs `claude setup-token` in a terminal in
+  the app. Sign in in the browser with that account. Lago reads the token it prints
+  (`sk-ant-oat…`, valid for a year) straight from the terminal, so you don't copy it.
+  If it isn't found there, *Paste the Token* lets you paste it in by hand. It goes to
+  your keyring, never into Lago's files.
+  Each agent's launch script reads it from there when the agent starts and hands it to
+  `claude` as `CLAUDE_CODE_OAUTH_TOKEN`, which takes precedence over the folder's login.
+  The token is hidden on screen like other secrets. The card shows when it runs out.
+  If the token can't read `/usage`, the limits are read with the folder's login.
 - **Limits** come from `claude -p /usage` per account (no model call, no cost), read every
   few minutes: the 5-hour session limit and the weekly limits with their reset times,
   which count all use of that account (other machines and claude.ai too). There is no

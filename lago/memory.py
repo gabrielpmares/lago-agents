@@ -310,7 +310,7 @@ def _ask_model(prompt, json_reply=True, model=None):
         return json.loads(found.group(0))
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
-                                        "CLAUDE_CONFIG_DIR", "LAGO_"))}
+                                        "CLAUDE_CONFIG_DIR", accounts.TOKEN_ENV, "LAGO_"))}
     environment.update(accounts.env(accounts.active(config)))
     model = model or (config.get("orchestrator") or {}).get("memory_model") or SUMMARY_MODEL
     proc = subprocess.run(

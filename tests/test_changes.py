@@ -1,5 +1,6 @@
 """What a work session changed (changes.py): files since it opened, diffs, steps' branches."""
 
+import os
 import shutil
 import subprocess
 import unittest
@@ -42,6 +43,13 @@ class ChangesTests(unittest.TestCase):
         self.assertEqual(files["new.py"]["status"], "added")
         self.assertIn("+print('three')", changes.diff(self.ws, "app.py"))
         self.assertIn("+x = 1", changes.diff(self.ws, "new.py"))
+
+    def test_untracked_files_from_before_it_opened_are_not_its_changes(self):
+        (self.repo / "notes.md").write_text("old plan\n")
+        os.utime(self.repo / "notes.md", (1, 1))  # there, untouched, long before the session
+        (self.repo / "plan.md").write_text("new plan\n")
+        paths = [f["path"] for f in changes.summary(self.ws)["files"]]
+        self.assertEqual(paths, ["plan.md"])
 
     def test_secrets_in_diffs_are_hidden_and_paths_stay_inside(self):
         (self.repo / "app.py").write_text("KEY = 'ghp_" + "a" * 36 + "'\n")

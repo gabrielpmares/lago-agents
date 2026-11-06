@@ -696,6 +696,7 @@ class Api:
             out.append({"id": account_id, "label": info.get("label") or account_id,
                         "active": account_id == chosen, "folder": str(accounts.config_dir(account_id)),
                         "status": status, "usage": usage, "lago": tokens.get(account_id, {}),
+                        "token": accounts.token_info(config, account_id),
                         "running": len(running)})
         return {"accounts": out, "auto_switch": accounts.auto_switch(config), "switch_at": accounts.SWITCH_AT,
                 "budgets": budgets.limits(config), "warn_at": budgets.WARN_AT,
@@ -842,6 +843,34 @@ class Api:
                                                f"log in to the {account_id} account"))
         return {"ok": True, "terminal": terminal,
                 "message": "Finish logging in in the terminal (it opens your browser)."}
+
+    def make_account_token(self, account_id):
+        """Open a terminal running `claude setup-token`: it signs in through the browser and
+        prints a token that lasts a year, which you paste into save_account_token."""
+        if account_id not in accounts.all_accounts(config_store.load()):
+            raise ApiError(f"No account called {account_id!r}")
+        terminal = _call(lambda: server.launch(accounts.token_session(account_id), "",
+                                               accounts.token_command(account_id),
+                                               f"make a token for the {account_id} account"))
+        return {"ok": True, "terminal": terminal,
+                "message": "Sign in to this account in the browser. Lago saves the token the terminal prints."}
+
+    def save_account_token(self, account_id, token):
+        config = config_store.load()
+        if account_id not in accounts.all_accounts(config):
+            raise ApiError(f"No account called {account_id!r}")
+        accounts.prepare(account_id)
+        _call(lambda: accounts.save_token(config, account_id, token))
+        label = accounts.all_accounts(config)[account_id]["label"]
+        return {"ok": True, "message": f"Saved in your keyring. {label} no longer needs logging in "
+                                       "for a year; running agents get it when restarted."}
+
+    def remove_account_token(self, account_id):
+        config = config_store.load()
+        if account_id not in accounts.all_accounts(config):
+            raise ApiError(f"No account called {account_id!r}")
+        _call(lambda: accounts.clear_token(config, account_id))
+        return {"ok": True, "message": "Token removed. The account uses its login again."}
 
     # --- connectors (connectors.py)
 

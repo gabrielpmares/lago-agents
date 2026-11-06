@@ -86,6 +86,11 @@ def known_values():
             value = vault.backend().lookup(row["name"], row["project"])
             if value and len(value) >= MIN_KNOWN:
                 values.add(value)
+        import accounts
+        for account_id in accounts.all_accounts(config_store.load()):
+            value = accounts.token(account_id)
+            if value:
+                values.add(value)
     except Exception:  # a locked keyring mustn't stop anything from showing
         pass
     for project in (config_store.load().get("projects") or {}).values():

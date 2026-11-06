@@ -669,14 +669,20 @@ def calls(limit=200):
 
 # ---------------------------------------------------------------- what agents get
 
-def servers(config, agent):
-    """{name: Claude Code MCP server} of the connectors this agent gets: signed in, for its
-    project (or every project), and for Lago only when he's allowed them."""
+def servers(config, agent, asked=()):
+    """{name: Claude Code MCP server} of the connectors this agent gets: signed in, and for
+    Lago only when he's allowed them. A connector limited to some projects goes to every agent
+    on those projects; one for every project only to the agents whose work asks for it
+    (`asked`, from asked_for), since its tools cost tokens on every turn of every session."""
     found = {}
     for connector_id, conf in installed(config).items():
-        if agent.get("orchestrator") and not conf.get("lago"):
-            continue
-        if conf.get("projects") and agent.get("project") not in conf["projects"]:
+        if agent.get("orchestrator"):
+            if not conf.get("lago"):
+                continue
+        elif conf.get("projects"):
+            if agent.get("project") not in conf["projects"]:
+                continue
+        elif connector_id not in asked:
             continue
         if not signed_in(connector_id, conf):
             continue
@@ -685,24 +691,51 @@ def servers(config, agent):
     return found
 
 
+def _names(connector_id, conf):
+    """What a brief or task would call this connector: "notion", "google calendar", "calendar"."""
+    name = (conf.get("name") or "").lower().strip()
+    words = {connector_id.lower(), connector_id.lower().replace("-", " "), name}
+    if " " in name and len(name.split()[-1]) >= 5:
+        words.add(name.split()[-1])
+    return {w for w in words if w}
+
+
+def asked_for(config, text="", wanted=(), had=()):
+    """The connectors an agent's work asks for: named in its session's objective or its task
+    (`text`), listed in its definition (`wanted`), or already in the conversation it resumes
+    (`had`), so a resumed session keeps the tools it was using."""
+    text = (text or "").lower()
+    found = set()
+    for connector_id, conf in installed(config).items():
+        if connector_id in wanted or connector_id in had or any(
+                re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", text) for w in _names(connector_id, conf)):
+            found.add(connector_id)
+    return found
+
+
 def prompt_note(config, agent):
     """For Lago and the leads: which connectors they have and which the agents they start get,
     so they don't tell you an app isn't connected when it is."""
-    mine = servers(config, agent)
+    mine = servers(config, agent, asked=set(installed(config)))
     lines = []
     for connector_id, conf in sorted(installed(config).items()):
         if not signed_in(connector_id, conf):
             continue
-        where = ", ".join(config["projects"].get(p, {}).get("name", p) for p in conf.get("projects") or []) \
-            or "every project"
-        if connector_id in mine:
-            lines.append(f"- {conf['name']}: yours too, as the `{connector_id}` MCP tools; agents get it for {where}.")
+        if conf.get("projects"):
+            where = "every agent on " + ", ".join(config["projects"].get(p, {}).get("name", p)
+                                                 for p in conf["projects"])
         else:
-            lines.append(f"- {conf['name']}: not yours; agents get it for {where}, so give work that needs it to one.")
+            where = f"an agent when its task names {conf['name']}"
+        if connector_id in mine:
+            lines.append(f"- {conf['name']}: yours too, as the `{connector_id}` MCP tools; {where} gets it.")
+        else:
+            lines.append(f"- {conf['name']}: not yours; {where} gets it, so give work that needs it to one.")
     if not lines:
         return ""
     return ("## Connectors\nApps the human connected through MCP (the Connectors page). Use them "
-            "before saying you can't reach something there.\n" + "\n".join(lines))
+            "before saying you can't reach something there. To give an agent a connector, name it "
+            "in that agent's task or the session's objective (e.g. \"update the Notion page\"): "
+            "agents don't load connectors their work doesn't name.\n" + "\n".join(lines))
 
 
 LAGO_RESTART_COOLDOWN = 600
@@ -757,9 +790,9 @@ def refresh_lago_soon():
     threading.Thread(target=work, daemon=True).start()
 
 
-def allowed(config, agent):
+def allowed(config, agent, asked=()):
     """Permission rules for the connectors that don't ask before each use."""
-    return [f"mcp__{name}" for name in servers(config, agent)
+    return [f"mcp__{name}" for name in servers(config, agent, asked)
             if not installed(config)[name].get("ask")]
 
 

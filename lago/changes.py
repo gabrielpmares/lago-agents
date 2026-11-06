@@ -116,8 +116,11 @@ def summary(workspace_id):
         args, full = ["HEAD"], False
         stats, statuses = _numstat(root, *args), _statuses(root, *args)
     files = [{**f, "status": statuses.get(p, "modified")} for p, f in stats.items()]
+    started = float(workspace.get("created_at") or 0) if full else 0
     for p in _untracked(root):
         try:
+            if started and (root / p).stat().st_mtime < started:
+                continue  # was already there, untouched, when the session started
             with open(root / p, "rb") as file:
                 lines = sum(1 for _ in file)
         except OSError:

@@ -68,7 +68,14 @@ jobs:
           test -x "$HOME/Applications/Lago Agents.app/Contents/MacOS/lago-agents"
           plutil -lint "$HOME/Applications/Lago Agents.app/Contents/Info.plist"
           plutil -lint "$HOME/Library/LaunchAgents/com.lago-agents.scheduler.plist"
-          grep -q "$RUNNER_TEMP/bin" "$HOME/Applications/Lago Agents.app/Contents/MacOS/lago-agents"
+          grep -q "$RUNNER_TEMP/bin" "$HOME/Applications/Lago Agents.app/Contents/Resources/launch"
+          file "$HOME/Applications/Lago Agents.app/Contents/MacOS/lago-agents" | grep -q Mach-O
+          codesign --verify "$HOME/Applications/Lago Agents.app"
+          # The app's program runs its launch script as a child, with its arguments and exit code.
+          cp -R "$HOME/Applications/Lago Agents.app" "$RUNNER_TEMP/Check.app"
+          printf 'echo "launched: $*"; exit 7\n' > "$RUNNER_TEMP/Check.app/Contents/Resources/launch"
+          set +e; out=$("$RUNNER_TEMP/Check.app/Contents/MacOS/lago-agents" one "two words"); code=$?; set -e
+          test "$out" = "launched: one two words" && test "$code" = 7
           launchctl print "gui/$(id -u)/com.lago-agents.scheduler" | head -5 || echo "(launchd agents may not start on CI machines)"
       - name: The app starts and serves its page
         if: success() || failure()

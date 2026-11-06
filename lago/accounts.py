@@ -18,6 +18,11 @@ the limit mid-task is resumed on the other account (lago_hook.py, on StopFailure
 other account can take over, an alert asks you to log in to one, and agents that stopped
 carry on by themselves once a limit resets (team.resume_after_reset).
 
+An account can also have a long-lived token (`claude setup-token`, valid for a year) so its
+login never has to be renewed: the token is kept in the keyring (vault.py's backend, apart
+from agents' secrets) and handed to `claude` as CLAUDE_CODE_OAUTH_TOKEN, which wins over
+the folder's login. The folder stays for trusted folders and Claude Code's own state.
+
 Usage comes from Claude Code itself: `claude -p /usage` (no model call, no cost) for the
 plan's session and weekly limits, `claude auth status` for who is logged in. Lago also
 adds up the tokens of its own sessions per account, for today and the last 7 days.
@@ -56,6 +61,12 @@ ALERT_REPEAT = 1800    # the same alert isn't raised again within this many seco
 RESETS = re.compile(r"^(?:([A-Za-z]{3})[a-z]* (\d{1,2}),? (?:at )?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)"
                     r"(?: \(([^)]+)\))?$", re.IGNORECASE)
 LIMIT_LINE = re.compile(r"^Current (session|week)(?: \((.+?)\))?: (\d+)% used(?: · resets (.+))?$")
+TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
+TOKEN_SLOT = "lago-accounts"   # the keyring "project" account tokens live under
+TOKEN_SHAPE = re.compile(r"^sk-ant-oat\d*-[A-Za-z0-9_-]{20,}$")
+TOKEN_DAYS = 365               # `claude setup-token` tokens last a year
+TOKEN_START = re.compile(r"sk-ant-oat\d*-[A-Za-z0-9_-]*")
+TOKEN_PART = re.compile(r"^[A-Za-z0-9_-]+$")
 ACTIVITY_LINE = re.compile(r"^Last (24h|7d) · ([\d,]+) requests? · ([\d,]+) sessions?$")
 
 
@@ -108,17 +119,119 @@ def trust_folder(folder):
         os.replace(tmp, target)
 
 
-def env(account_id):
-    """Environment for a `claude` process on this account ({} for the main one)."""
-    return {} if account_id == MAIN else {"CLAUDE_CONFIG_DIR": str(config_dir(account_id))}
+def env(account_id, with_token=True):
+    """Environment for a `claude` process on this account ({} for the main one without a
+    token). The token is a secret: never write this into a file."""
+    out = {} if account_id == MAIN else {"CLAUDE_CONFIG_DIR": str(config_dir(account_id))}
+    secret = token(account_id) if with_token else None
+    if secret:
+        out[TOKEN_ENV] = secret
+    return out
 
 
-def _claude(account_id, *args, timeout=60, cwd=None):
+def _claude(account_id, *args, timeout=60, cwd=None, with_token=True):
     environment = {k: v for k, v in os.environ.items()
-                   if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR"))}
-    environment.update(env(account_id))
+                   if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CONFIG_DIR", TOKEN_ENV))}
+    environment.update(env(account_id, with_token))
     return subprocess.run(["claude", *args], capture_output=True, text=True, timeout=timeout,
                           env=environment, cwd=cwd or STATE_DIR)
+
+
+# ------------------------------------------------------------------ long-lived tokens
+
+def _token_name(account_id):
+    return f"claude-{account_id}"
+
+
+def token(account_id):
+    """The account's `claude setup-token` token from the keyring, or None (also when the
+    keyring is locked or missing: the folder's login is used then)."""
+    try:
+        import vault
+        return vault.backend().lookup(_token_name(account_id), TOKEN_SLOT) or None
+    except Exception:
+        return None
+
+
+def token_info(config, account_id):
+    """{"saved_at", "expires_at"} for the UI, or None when the account has no token."""
+    if not token(account_id):
+        return None
+    saved = (all_accounts(config).get(account_id) or {}).get("token_saved_at")
+    return {"saved_at": saved, "expires_at": saved + TOKEN_DAYS * 86400 if saved else None}
+
+
+def save_token(config, account_id, value):
+    value = "".join((value or "").split())
+    if not TOKEN_SHAPE.match(value):
+        raise AccountError("That isn't a Claude token: `claude setup-token` prints one that "
+                           "starts with sk-ant-oat.")
+    import vault
+    import redact
+    vault.backend().store(_token_name(account_id), TOKEN_SLOT, value)
+    config.setdefault("accounts", {}).setdefault(account_id, {})["token_saved_at"] = time.time()
+    config_store.save(config)
+    cache.forget(f"account:{account_id}:")
+    redact.forget()  # hidden on screen from now on
+
+
+def clear_token(config, account_id):
+    try:
+        import vault
+        vault.backend().clear(_token_name(account_id), TOKEN_SLOT)
+    except Exception:
+        pass  # nothing kept, or the keyring is unavailable
+    (config.get("accounts") or {}).get(account_id, {}).pop("token_saved_at", None)
+    config_store.save(config)
+    cache.forget(f"account:{account_id}:")
+
+
+def token_session(account_id):
+    """The terminal `claude setup-token` runs in for this account."""
+    return f"token-{account_id}"
+
+
+def token_command(account_id):
+    """The shell command that makes a token (it signs in through the browser and prints it),
+    then has Lago pick the token up from the screen, so you don't copy it by hand."""
+    import shlex
+    import sys
+    python = sys.executable or "/usr/bin/python3"
+    vault_py = config_store.APP_DIR / "vault.py"
+    return (f"claude setup-token\n{shlex.quote(python)} {shlex.quote(str(vault_py))} "
+            f"--capture-account {shlex.quote(account_id)}")
+
+
+def find_token(screen):
+    """The last setup token on a terminal screen. Claude Code may wrap a long token onto the
+    next lines when the terminal is narrow: a line that ends inside the token carries on with
+    the following lines made only of token characters."""
+    lines = [line.strip() for line in screen.splitlines()]
+    found = None
+    for i, line in enumerate(lines):
+        for match in TOKEN_START.finditer(line):
+            value = match.group(0)
+            if match.end() == len(line):  # runs to the end of the line: maybe wrapped
+                for following in lines[i + 1:]:
+                    if not TOKEN_PART.match(following):
+                        break
+                    value += following
+            if TOKEN_SHAPE.match(value):
+                found = value
+    return found
+
+
+def capture_token(account_id):
+    """Read the token `claude setup-token` printed in this account's terminal and save it.
+    Returns True when one was found. Reads the screen unredacted, and only from tmux."""
+    import runner
+    ok, screen = runner.tmux("capture-pane", "-p", "-J", "-S", "-3000",
+                             "-t", f"={runner.session_name(token_session(account_id))}:")
+    value = find_token(screen) if ok else None
+    if not value:
+        return False
+    save_token(config_store.load(), account_id, value)
+    return True
 
 
 # ------------------------------------------------------------------ adding and removing
@@ -162,6 +275,11 @@ def remove(account_id):
     folder = config_dir(account_id)
     if not folder.is_dir() or folder.parent != ACCOUNTS_DIR:
         return
+    try:
+        import vault
+        vault.backend().clear(_token_name(account_id), TOKEN_SLOT)
+    except Exception:
+        pass
     for entry in folder.iterdir():
         if entry.is_symlink():
             entry.unlink()
@@ -177,9 +295,9 @@ def login_command(account_id, email=""):
 
 # ------------------------------------------------------------------- what Claude Code says
 
-def _status(account_id):
+def _auth_status(account_id, with_token):
     try:
-        result = _claude(account_id, "auth", "status", "--json", timeout=30)
+        result = _claude(account_id, "auth", "status", "--json", timeout=30, with_token=with_token)
     except OSError:  # Claude Code isn't installed (yet): the welcome wizard says how
         return {"logged_in": False, "email": "", "plan": "", "method": ""}
     try:
@@ -188,6 +306,24 @@ def _status(account_id):
         raise AccountError((result.stderr or result.stdout or "claude auth status failed").strip())
     return {"logged_in": bool(data.get("loggedIn")), "email": data.get("email") or "",
             "plan": data.get("subscriptionType") or "", "method": data.get("authMethod") or ""}
+
+
+def _status(account_id):
+    """Who is logged in. With a token, the token decides; the folder's login (or the saved
+    email) fills in who it is when the token doesn't say."""
+    if not token(account_id):
+        return {**_auth_status(account_id, False), "token": False}
+    state = {**_auth_status(account_id, True), "token": True}
+    if not state["email"] or not state["plan"]:
+        try:
+            folder = _auth_status(account_id, False)
+            state["email"] = state["email"] or folder["email"]
+            state["plan"] = state["plan"] or folder["plan"]
+        except AccountError:
+            pass
+    if not state["email"]:
+        state["email"] = (all_accounts(config_store.load()).get(account_id) or {}).get("email", "")
+    return state
 
 
 def status(account_id, refresh=False):
@@ -214,13 +350,27 @@ def parse_usage(text):
     return {"limits": limits, "activity": activity}
 
 
-def _usage(account_id):
-    result = _claude(account_id, "-p", "/usage", timeout=60)
+def _read_usage(account_id, with_token):
+    result = _claude(account_id, "-p", "/usage", timeout=60, with_token=with_token)
     text = result.stdout.strip()
     parsed = parse_usage(text)
     if not parsed["limits"]:
         raise AccountError(text.splitlines()[0] if text else (result.stderr.strip() or "No usage report."))
     return parsed
+
+
+def _usage(account_id):
+    """/usage with the account's token; a setup token may not be allowed to read the plan's
+    limits, so the folder's login is tried next."""
+    if not token(account_id):
+        return _read_usage(account_id, False)
+    try:
+        return _read_usage(account_id, True)
+    except AccountError as first:
+        try:
+            return _read_usage(account_id, False)
+        except AccountError:
+            raise first
 
 
 def usage(account_id, refresh=False):

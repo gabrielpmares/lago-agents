@@ -221,6 +221,8 @@ def app_window(url, profile_dir=None):
     except ImportError:
         webview = None
     if webview is not None:
+        if IS_MAC:
+            _mac_app_identity()
         webview.create_window("Lago Agents", url, width=1440, height=880, min_size=(900, 600))
         webview.start(private_mode=False)
         return True
@@ -234,6 +236,26 @@ def app_window(url, profile_dir=None):
         return True
     webbrowser.open(url)
     return False
+
+
+def _mac_app_identity():
+    """The window's Python shows as Lago Agents in the Dock and the menu bar, with its icon
+    (LAGO_APP_ICON, set by the app's launch script), instead of Python's name and rocket."""
+    try:
+        from AppKit import NSApplication, NSImage  # pyobjc, which pywebview brings on a Mac
+        from Foundation import NSBundle
+    except ImportError:
+        return
+    try:
+        info = NSBundle.mainBundle().infoDictionary()
+        info["CFBundleName"] = info["CFBundleDisplayName"] = "Lago Agents"
+        icon = os.environ.get("LAGO_APP_ICON", "")
+        if icon and Path(icon).exists():
+            image = NSImage.alloc().initWithContentsOfFile_(icon)
+            if image is not None:
+                NSApplication.sharedApplication().setApplicationIconImage_(image)
+    except Exception:  # cosmetic: the window opens either way
+        pass
 
 
 def open_app_window(url):

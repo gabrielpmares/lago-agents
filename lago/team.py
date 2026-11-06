@@ -393,12 +393,33 @@ def _mcp_servers(definition):
     return [name for name in (definition or {}).get("mcp", []) if mcp_server(name)]
 
 
-def _mcp_config(config, agent_id, definition, run_dir):
+def _asked_connectors(config, agent_id, definition, run_dir, initial_text=None, resuming=False):
+    """The every-project connectors this agent's work asks for (connectors.asked_for): named
+    in its session's objective, its open tasks or its first prompt, or listed in its definition.
+    A resumed conversation keeps the ones it had."""
+    import connectors
+    agent = config["agents"][agent_id]
+    texts = [initial_text or ""]
+    if agent.get("workspace"):
+        workspace = hub.get_workspace(int(agent["workspace"]))
+        if workspace:
+            texts.append(workspace["title"] or "")
+    texts += [f"{t['title']}\n{t['body'] or ''}" for t in hub.open_tasks_for(agent_id)]
+    had = ()
+    if resuming:
+        try:
+            had = set(json.loads((run_dir / "mcp.json").read_text())["mcpServers"])
+        except (OSError, ValueError, KeyError):
+            pass
+    return connectors.asked_for(config, "\n".join(texts), wanted=(definition or {}).get("mcp") or (), had=had)
+
+
+def _mcp_config(config, agent_id, definition, run_dir, asked=()):
     """The lago server, plus the connectors the agent gets, the MCP servers configured for
     its project and the ones its manifest asks for."""
     import connectors
     agent = config["agents"][agent_id]
-    servers = {**connectors.servers(config, agent),
+    servers = {**connectors.servers(config, agent, asked),
                **(config["projects"].get(agent.get("project"), {}).get("mcp_servers") or {})}
     for name in _mcp_servers(definition):
         servers[name] = mcp_server(name)[0](run_dir)
@@ -477,23 +498,24 @@ def start(agent_id, fresh=False, initial_text=None, keep_session=False, carry=Tr
     run_dir = STATE_DIR / "runs" / agent_id
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "system-prompt.md").write_text(prompt)
+    resume = previous and not fresh and transcripts.find(previous)
+    asked = _asked_connectors(config, agent_id, definition, run_dir, initial_text, bool(resume))
     import codex_runtime
     if codex_runtime.runtime(agent, definition, config) == "codex":
-        servers = _mcp_config(config, agent_id, definition, run_dir)["mcpServers"]
+        servers = _mcp_config(config, agent_id, definition, run_dir, asked)["mcpServers"]
         (run_dir / "codex-mcp.json").write_text(json.dumps(servers, indent=2))
         if codex_runtime.interactive(agent):
             return _start_codex_session(agent_id, agent, cwd, initial_text, run_dir, fresh)
         return _start_codex(agent_id, agent, definition, cwd, prompt, initial_text, run_dir)
     import connectors
     settings = _settings(definition, orchestrator=bool(agent.get("orchestrator")),
-                         connectors_allowed=connectors.allowed(config, agent))
+                         connectors_allowed=connectors.allowed(config, agent, asked))
     settings["skillOverrides"] = skill_overrides(config, agent, definition, cwd)
     if agent.get("orchestrator"):  # plugin skills ignore skillOverrides: their plugin goes off
         settings["enabledPlugins"] = {p["id"]: False for p in agentdefs.plugins() if p["skills"]}
     (run_dir / "settings.json").write_text(json.dumps(settings, indent=2))
-    (run_dir / "mcp.json").write_text(json.dumps(_mcp_config(config, agent_id, definition, run_dir), indent=2))
+    (run_dir / "mcp.json").write_text(json.dumps(_mcp_config(config, agent_id, definition, run_dir, asked), indent=2))
 
-    resume = previous and not fresh and transcripts.find(previous)
     session_id = previous if resume else str(uuid.uuid4())
 
     args = ["--resume", session_id] if resume else ["--session-id", session_id]
@@ -521,6 +543,10 @@ def start(agent_id, fresh=False, initial_text=None, keep_session=False, carry=Tr
         if "Skill" not in keep:
             # Work prompts say to load skills with the Skill tool; it only reads instructions.
             keep.append("Skill")
+        if "ToolSearch" not in keep:
+            # Without it Claude Code sends every MCP tool's full definition on every turn
+            # (Notion's alone is about 100k tokens); with it they load when first needed.
+            keep.append("ToolSearch")
         args += ["--tools", ",".join(keep)]
         if agent.get("swarm") and not agent.get("unrestricted"):
             # A catalog agent's manifest names the tools it needs: those don't ask (shell
@@ -555,9 +581,10 @@ def start(agent_id, fresh=False, initial_text=None, keep_session=False, carry=Tr
     # An account that never opened this folder would stop at "Do you trust this folder?",
     # e.g. a session resumed on another account after a usage limit.
     accounts.trust_folder(cwd)
-    config_dir = accounts.env(account).get("CLAUDE_CONFIG_DIR")
+    config_dir = accounts.env(account, with_token=False).get("CLAUDE_CONFIG_DIR")
     account_line = (f"export CLAUDE_CONFIG_DIR={shlex.quote(config_dir)}" if config_dir
                     else "unset CLAUDE_CONFIG_DIR")
+    account_line += "\n" + _account_token_line(account)
 
     script = run_dir / "launch.sh"
     script.write_text(f"""#!/usr/bin/env bash
@@ -565,8 +592,8 @@ def start(agent_id, fresh=False, initial_text=None, keep_session=False, carry=Tr
 export LAGO_AGENT_ID={shlex.quote(agent_id)}
 # Claude Code's "How is Claude doing?" survey would swallow the next message typed in.
 export CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
-{account_line}
 {_secrets_line(agent_id)}
+{account_line}
 export LAGO_FIRST_PROMPT={'1' if initial_text and not hold_first else '0'}
 cd {shlex.quote(str(cwd))} || exit 1
 # Claude Code's self-update briefly replaces the `claude` link: wait it out.
@@ -597,6 +624,17 @@ fi
 def _codex_home_line(agent):
     """A member's work on Codex runs on their own login (their CODEX_HOME)."""
     return f"export CODEX_HOME={shlex.quote(agent['codex_home'])}" if agent.get("codex_home") else ""
+
+
+def _account_token_line(account):
+    """The launch script lines that hand the account's long-lived token to `claude`, read from
+    the keyring when the agent starts (the value never touches the script on disk). Unset first,
+    so an account without one never inherits another's."""
+    line = f"unset {accounts.TOKEN_ENV}"
+    if accounts.token(account):
+        line += (f'\neval "$({shlex.quote(PYTHON)} {shlex.quote(str(APP_DIR / "vault.py"))} '
+                 f'--account {shlex.quote(account)})"')
+    return line
 
 
 def _secrets_line(agent_id):

@@ -17,6 +17,7 @@ import support
 import activity
 import config_store
 import connectors
+import hub
 import team
 from test_vault import FakeKeyring
 
@@ -124,26 +125,39 @@ class ConnectorTests(unittest.TestCase):
         connectors.add("context7")
         config = config_store.load()
         qa, lago = config["agents"]["dev-qa"], {"orchestrator": True}
-        self.assertIn("context7", connectors.servers(config, qa))
+        self.assertNotIn("context7", connectors.servers(config, qa))  # its work doesn't name it
+        self.assertIn("context7", connectors.servers(config, qa, {"context7"}))
         self.assertIn("context7", connectors.servers(config, lago))  # Lago too, by default
         connectors.update("context7", lago=False)
         self.assertNotIn("context7", connectors.servers(config_store.load(), lago))
         connectors.update("context7", projects=["demo"], lago=True)
         config = config_store.load()
-        self.assertNotIn("context7", connectors.servers(config, qa))  # dev-qa has no project
+        self.assertNotIn("context7", connectors.servers(config, qa, {"context7"}))  # dev-qa has no project
+        self.assertIn("context7", connectors.servers(config, {"project": "demo"}))  # always, on demo
         self.assertIn("context7", connectors.servers(config, {"orchestrator": True, "project": "demo"}))
         with self.assertRaises(connectors.ConnectorError):
             connectors.add("context7")
         with self.assertRaises(connectors.ConnectorError):
             connectors.update("context7", projects=["nope"])
 
+    def test_agents_get_every_project_connectors_only_when_their_work_names_them(self):
+        connectors.add("context7")
+        connectors.add("google-calendar")
+        config = config_store.load()
+        self.assertEqual(connectors.asked_for(config, "Replace the exposed wallet keys"), set())
+        self.assertEqual(connectors.asked_for(config, "Look it up in Context7, then book it in my calendar"),
+                         {"context7", "google-calendar"})
+        self.assertEqual(connectors.asked_for(config, "the calendars.py module"), set())  # whole words only
+        self.assertEqual(connectors.asked_for(config, "", wanted=["context7"]), {"context7"})  # its definition
+        self.assertEqual(connectors.asked_for(config, "", had={"lago", "context7"}), {"context7"})  # resumed
+
     def test_lago_is_told_which_connectors_exist(self):
         connectors.add("context7")
         connectors.add("deepwiki")
         connectors.update("deepwiki", lago=False, projects=["demo"])
         note = connectors.prompt_note(config_store.load(), {"orchestrator": True})
-        self.assertIn("Context7: yours too, as the `context7` MCP tools", note)
-        self.assertIn("DeepWiki: not yours; agents get it for Demo", note)
+        self.assertIn("Context7: yours too, as the `context7` MCP tools; an agent when its task names Context7 gets it", note)
+        self.assertIn("DeepWiki: not yours; every agent on Demo gets it", note)
         self.assertEqual(connectors.prompt_note(config_store.load() | {"connectors": {}}, {"orchestrator": True}), "")
 
     def test_lago_restarts_when_idle_to_get_new_connectors(self):
@@ -175,18 +189,21 @@ class ConnectorTests(unittest.TestCase):
         self.assertIsNone(connectors.credential(cid))
         self.assertIn("2 tools", connectors.sign_in(cid, "good")["message"])
         config = config_store.load()
-        spec = connectors.servers(config, config["agents"]["dev-qa"])[cid]
+        spec = connectors.servers(config, config["agents"]["dev-qa"], {cid})[cid]
         self.assertEqual(spec["args"][1:], ["proxy", cid])
         self.assertNotIn("good", json.dumps(spec))  # the token never reaches the agent's config
-        self.assertEqual(connectors.allowed(config, config["agents"]["dev-qa"]), [f"mcp__{cid}"])
+        self.assertEqual(connectors.allowed(config, config["agents"]["dev-qa"], {cid}), [f"mcp__{cid}"])
         connectors.update(cid, ask=True)
-        self.assertEqual(connectors.allowed(config_store.load(), config["agents"]["dev-qa"]), [])
+        self.assertEqual(connectors.allowed(config_store.load(), config["agents"]["dev-qa"], {cid}), [])
 
     def test_agent_mcp_config_includes_connectors_but_project_servers_win(self):
         cid = self.add_custom()
         connectors.sign_in(cid, "good")
         config = config_store.load()
-        servers = team._mcp_config(config, "dev-qa", None, support.TMP)["mcpServers"]
+        self.assertNotIn(cid, team._mcp_config(config, "dev-qa", None, support.TMP)["mcpServers"])
+        hub.create_task("dev-qa", "File it in the Tracker", "")  # its task names the connector
+        asked = team._asked_connectors(config, "dev-qa", None, support.TMP)
+        servers = team._mcp_config(config, "dev-qa", None, support.TMP, asked)["mcpServers"]
         self.assertIn(cid, servers)
         self.assertIn("lago", servers)
 

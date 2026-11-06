@@ -235,7 +235,7 @@ function openDialog(build, { wide = false } = {}) {
   });
 }
 
-function confirmDialog({ title, body, confirm = "Confirm", danger = false }) {
+function confirmDialog({ title, body, confirm = "Confirm", danger = false, cancel = "Cancel" }) {
   return openDialog((close) => h("form", {
       method: "dialog",
       onsubmit: (event) => { event.preventDefault(); close(true); },
@@ -243,14 +243,15 @@ function confirmDialog({ title, body, confirm = "Confirm", danger = false }) {
     h("h2", {}, title),
     body ? h("p", { class: "desc" }, body) : null,
     h("div", { class: "dialog-actions" },
-      h("button", { type: "button", class: "btn ghost", onclick: () => close(false) }, "Cancel"),
+      h("button", { type: "button", class: "btn ghost", onclick: () => close(false) }, cancel),
       h("button", { type: "submit", class: `btn ${danger ? "danger" : "primary"}`, autofocus: true }, confirm))));
 }
 
-function promptDialog({ title, label, value = "", placeholder = "", help = "", confirm = "Save", validate }) {
+function promptDialog({ title, label, value = "", placeholder = "", help = "", confirm = "Save", validate, secret = false }) {
   return openDialog((close) => {
     const inputId = "prompt-input";
-    const input = h("input", { id: inputId, class: "input", name: "value", value, placeholder,
+    const input = h("input", { id: inputId, class: secret ? "input mono" : "input", name: "value", value, placeholder,
+      ...(secret ? { type: "password" } : {}),
       autocomplete: "off", spellcheck: "false", autofocus: true });
     const error = h("p", { class: "error", id: "prompt-error", hidden: true });
     return h("form", {
@@ -283,7 +284,7 @@ let openMenu = null;
 function showMenu(x, y, items) {
   closeMenu();
   const menu = h("div", { class: "menu", role: "menu" },
-    items.map((item) => h("button", {
+    items.filter(Boolean).map((item) => h("button", {
       role: "menuitem", class: item.danger ? "danger" : "", disabled: item.disabled,
       onclick: () => { closeMenu(); item.action(); },
     }, icon(item.icon), item.label)));
@@ -2100,6 +2101,14 @@ function limitMeter(limit) {
     limit.resets ? h("span", { class: "row-sub" }, `Resets ${limit.resets}`) : null);
 }
 
+const TOKEN_WARN_DAYS = 30;
+const tokenEndsSoon = (t) => t.expires_at && t.expires_at * 1000 - Date.now() < TOKEN_WARN_DAYS * 86400000;
+function tokenText(t) {
+  if (!t.expires_at) return "Token";
+  const end = new Date(t.expires_at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return t.expires_at * 1000 < Date.now() ? `Token expired ${end}` : `Token until ${end}`;
+}
+
 function accountCard(account, actions) {
   const { status, usage, lago } = account;
   const tokens = (w) => (lago[w] ? `${compact(lago[w].input)} in · ${compact(lago[w].output)} out · ${lago[w].messages} calls` : "None");
@@ -2111,6 +2120,8 @@ function accountCard(account, actions) {
       account.active ? h("span", { class: "pill working" }, "New sessions use this") : null,
       status.logged_in ? h("span", { class: "row-sub" }, [status.email, status.plan && status.plan.toUpperCase()].filter(Boolean).join(" · "))
         : h("span", { class: "status fail" }, "Not logged in"),
+      account.token ? h("span", { class: `pill ${tokenEndsSoon(account.token) ? "needs_you" : "stopped"}`, title: "A long-lived token from claude setup-token, kept in your keyring" },
+        tokenText(account.token)) : null,
       h("span", { class: "spacer" }),
       actions),
     status.logged_in ? h("div", { class: "account-body" },
@@ -2136,14 +2147,17 @@ views.accounts = (root, alive, action, actionAccount) => {
 
   terminalEnded = (id) => {
     if (terminal?.id !== id) return;
+    const after = terminal.after;
     terminal = null;
     renderTermBar();
     load(true);  // the login just finished: show the account's new status
+    if (after) after();
   };
 
   function renderTermBar() {
     fill(termBar, terminal ? h("div", { class: "now" }, icon("terminal-window"),
       h("div", { style: "flex:1" }, h("b", {}, terminal.label), h("span", { class: "muted" }, " · in the terminal on the right. It closes when you're done.")),
+      terminal.after ? h("button", { class: "btn small primary", onclick: () => { const after = terminal.after; terminal.after = null; renderTermBar(); after(); } }, icon("key"), "Paste the Token") : null,
       h("button", { class: "btn small ghost", onclick: () => { terminal = null; bridge.call("hide_terminal").catch(() => {}); renderTermBar(); } }, "Hide")) : null);
   }
 
@@ -2162,6 +2176,47 @@ views.accounts = (root, alive, action, actionAccount) => {
     }
   }
 
+  async function useToken(account) {
+    const make = await confirmDialog({ title: `A token for ${account.label}`,
+      body: "A token from claude setup-token lasts a year, so this account never has to log in again. The terminal opens your browser: sign in there with this account (not the other one). Lago picks up the token the terminal prints and keeps it in your keyring.",
+      confirm: "Open the Terminal", cancel: "I Have a Token" });
+    if (make === undefined) return;
+    if (make) {
+      try {
+        const res = await bridge.call("make_account_token", { account_id: account.id });
+        toast(res.message);
+        terminal = { id: res.terminal, label: `Making a token for ${account.label}`, after: () => tokenSavedOrPaste(account) };
+        setTimeout(() => bridge.call("show_terminal", { agent_id: res.terminal }).catch(() => {}), 400);
+        renderTermBar();
+      } catch (error) {
+        toast(error.message, "error");
+      }
+      return;  // pasted from the bar, or when the terminal closes
+    }
+    pasteToken(account);
+  }
+
+  /* The terminal closed: Lago normally saved the token from its screen; if not, paste it. */
+  async function tokenSavedOrPaste(account) {
+    try {
+      const { accounts: list } = await bridge.call("accounts", { refresh: true });
+      const now = list.find((a) => a.id === account.id)?.token;
+      if (now?.saved_at && now.saved_at * 1000 > Date.now() - 15 * 60000) {
+        toast(`${account.label}'s token is saved. New sessions on it won't need logging in.`);
+        return;
+      }
+    } catch { /* ask for it instead */ }
+    pasteToken(account);
+  }
+
+  async function pasteToken(account) {
+    const token = await promptDialog({ title: `Paste ${account.label}'s token`, label: "Token", secret: true,
+      placeholder: "sk-ant-oat01-…", confirm: "Save Token",
+      help: "It's kept in your keyring, never in Lago's files, and hidden on screen. New sessions on this account use it.",
+      validate: (v) => (/^sk-ant-oat\d*-/.test(v.replace(/\s+/g, "")) ? null : "A token starts with sk-ant-oat.") });
+    if (token) runAction(null, () => bridge.call("save_account_token", { account_id: account.id, token })).then(() => load(true));
+  }
+
   function actionsFor(account) {
     const use = account.active || !account.status.logged_in ? null
       : h("button", { class: "btn small primary", onclick: (e) => runAction(e.currentTarget, () => bridge.call("set_active_account", { account_id: account.id })).then(() => { load(); refreshAccountChip(); }) },
@@ -2171,6 +2226,11 @@ views.accounts = (root, alive, action, actionAccount) => {
     const more = h("button", { class: "btn small icon ghost", "aria-label": `More for ${account.label}`, onclick: (e) => {
       const r = e.currentTarget.getBoundingClientRect();
       showMenu(r.left, r.bottom + 4, [
+        { icon: "key", label: account.token ? "Replace Token" : "Use a Token (No Re-Login)", action: () => useToken(account) },
+        account.token ? { icon: "key", label: "Remove Token", action: async () => {
+          const ok = await confirmDialog({ title: `Remove ${account.label}'s token?`, body: "The account goes back to its login, which can expire and ask you to log in again.", confirm: "Remove", danger: true });
+          if (ok) runAction(null, () => bridge.call("remove_account_token", { account_id: account.id })).then(() => load(true));
+        } } : null,
         { icon: "pencil-simple", label: "Rename", action: async () => {
           const label = await promptDialog({ title: "Rename account", label: "Name", value: account.label, confirm: "Rename" });
           if (label) runAction(null, () => bridge.call("rename_account", { account_id: account.id, label })).then(load);
@@ -2841,7 +2901,7 @@ views.connectors = (root, alive, tab = "browse") => {
       }
       load();
     };
-    const scope = (c) => c.projects?.length ? c.projects.map((p) => data.projects[p] || p).join(", ") : "Every project";
+    const scope = (c) => c.projects?.length ? c.projects.map((p) => data.projects[p] || p).join(", ") : `When a task names ${c.name}`;
     const installedCard = (c) => h("div", { class: "connector-card" },
       h("div", { class: "connector-head" }, tile(c),
         h("div", { class: "row-main" },
@@ -2875,8 +2935,8 @@ views.connectors = (root, alive, tab = "browse") => {
           if (ok) close(true);
         } },
         h("h2", {}, `Who uses ${c.name}`),
-        h("p", { class: "desc" }, "Agents working on these projects get it. Pick none for every project."),
-        h("div", { class: "connector-checks" }, boxes.length ? boxes.map(([pid, b]) => h("label", { class: "q-choice" }, b, ` ${data.projects[pid]}`)) : h("span", { class: "faint" }, "No projects yet: every agent gets it.")),
+        h("p", { class: "desc" }, `Agents on the projects you tick always get it. Tick none and an agent gets it only when its task or session names ${c.name}: its tools cost tokens on every turn, so sessions that don't need it go without.`),
+        h("div", { class: "connector-checks" }, boxes.length ? boxes.map(([pid, b]) => h("label", { class: "q-choice" }, b, ` ${data.projects[pid]}`)) : h("span", { class: "faint" }, `No projects yet: an agent gets it when its task names ${c.name}.`)),
         h("label", { class: "q-choice", style: "margin-top:14px" }, lago, " Lago uses it too (its tools cost him a few tokens on every turn)"),
         h("label", { class: "q-choice", style: "margin-top:8px" }, ask, " Agents ask before each use"),
         h("div", { class: "dialog-actions" }, h("button", { type: "button", class: "btn ghost", onclick: () => close(false) }, "Cancel"),

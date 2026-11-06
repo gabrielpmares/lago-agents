@@ -223,8 +223,31 @@ def _shell_quote(value):
     return "'" + value.replace("'", "'\\''") + "'"
 
 
+def account_export(account_id):
+    """The export line for a Claude account's long-lived token, or "" when it has none."""
+    import accounts
+    value = accounts.token(account_id)
+    return f"export {accounts.TOKEN_ENV}={_shell_quote(value)}" if value else ""
+
+
 if __name__ == "__main__":
     # `vault.py --env <agent>`: export lines for the agent's launch script, read by `eval`.
+    # `vault.py --account <id>`: the Claude account's long-lived token (accounts.py), if any.
+    if len(sys.argv) == 3 and sys.argv[1] == "--account":
+        try:
+            print(account_export(sys.argv[2]))
+        except Exception as error:  # the folder's login is used instead
+            print(f"echo 'Lago Agents: account token unavailable ({type(error).__name__})' >&2")
+    # `vault.py --capture-account <id>`: after `claude setup-token`, keep the token it printed.
+    if len(sys.argv) == 3 and sys.argv[1] == "--capture-account":
+        try:
+            import accounts
+            if accounts.capture_token(sys.argv[2]):
+                print("\nLago Agents: the token is saved in your keyring. You can close this terminal.")
+            else:
+                print("\nLago Agents: no token found on screen. Paste it with \"Paste the Token\" instead.")
+        except Exception as error:
+            print(f"\nLago Agents: couldn't save the token ({error}). Paste it with \"Paste the Token\" instead.")
     if len(sys.argv) == 3 and sys.argv[1] == "--env":
         try:
             for key, value in env_for(sys.argv[2]).items():

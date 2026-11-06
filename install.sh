@@ -139,7 +139,11 @@ done
 
 if [[ "$OS" == Darwin ]]; then
     # An app in ~/Applications (Spotlight, Launchpad, the Dock). Apps opened from the Finder get
-    # a bare PATH, so it carries this shell's: that's how it finds tmux, claude, gh and npx.
+    # a bare PATH, so its launch script carries this shell's: that's how it finds tmux, claude,
+    # gh and npx. Its program is launcher.c, which runs that script as a child: macOS then counts
+    # Python's file, folder and microphone use as Lago Agents' (Privacy settings, prompts and
+    # Activity Monitor say "Lago Agents", not "python3.15"). Without a C compiler (Xcode's
+    # command line tools) the script is the program itself, as before.
     rm -rf "$MAC_APP"
     mkdir -p "$MAC_APP/Contents/MacOS" "$MAC_APP/Contents/Resources"
     cat > "$MAC_APP/Contents/Info.plist" <<PLIST
@@ -155,14 +159,26 @@ if [[ "$OS" == Darwin ]]; then
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Lago listens when you talk to him.</string>
 </dict></plist>
 PLIST
-    cat > "$MAC_APP/Contents/MacOS/lago-agents" <<LAUNCH
+    cat > "$MAC_APP/Contents/Resources/launch" <<LAUNCH
 #!/bin/sh
 export PATH="$PATH"
+export LAGO_APP_ICON="$MAC_APP/Contents/Resources/lago-agents.icns"
 exec "$SCRIPT_DIR/lago-agents" "\$@"
 LAUNCH
+    chmod +x "$MAC_APP/Contents/Resources/launch"
+    if xcode-select -p >/dev/null 2>&1 \
+        && cc -O2 -o "$MAC_APP/Contents/MacOS/lago-agents" "$APP/macos/launcher.c" 2>/dev/null; then
+        :
+    else
+        echo "No C compiler (xcode-select --install): macOS will list Lago Agents as Python in its Privacy settings." >&2
+        cp "$MAC_APP/Contents/Resources/launch" "$MAC_APP/Contents/MacOS/lago-agents"
+        # The script is the program, so it's Python, not a child, that has the window: in the Dock.
+        sed -i '' '/LSUIElement/d' "$MAC_APP/Contents/Info.plist"
+    fi
     chmod +x "$MAC_APP/Contents/MacOS/lago-agents"
     # Its icon, drawn from the app's SVG with the Mac's own tools (left plain if they can't).
     ICONSET="$(mktemp -d)/lago-agents.iconset"
@@ -176,6 +192,8 @@ LAUNCH
         rm "$ICONSET/lago-agents-icon.svg.png"
         iconutil -c icns "$ICONSET" -o "$MAC_APP/Contents/Resources/lago-agents.icns" 2>/dev/null || true
     fi
+    # Signed (ad hoc) as one app, so macOS's privacy settings know it by its bundle.
+    codesign --force --sign - "$MAC_APP" >/dev/null 2>&1 || true
     echo "Lago Agents is in ~/Applications (open it from Spotlight or Launchpad)."
 else
     mkdir -p "$(dirname "$MENU_FILE")" "$(dirname "$ICON_FILE")"
