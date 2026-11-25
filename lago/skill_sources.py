@@ -10,6 +10,7 @@ claude-skills/<name>/ with a `.source.json` (repo, commit, path), and links it i
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -43,9 +44,16 @@ def _validator():
     return module
 
 
+def _git_env():
+    """A plain environment for git: no prompts, none of your PATH's extras. On Windows it keeps
+    Windows' own variables (SystemRoot and the rest): without them git can't resolve github.com."""
+    if desktop.IS_WINDOWS:
+        return {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    return {"GIT_TERMINAL_PROMPT": "0", "PATH": "/usr/bin:/bin:/usr/local/bin"}
+
+
 def _git(*args, cwd=None):
-    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120,
-                          env={"GIT_TERMINAL_PROMPT": "0", "PATH": "/usr/bin:/bin:/usr/local/bin"})
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120, env=_git_env())
     if proc.returncode:
         raise SkillSourceError(f"git {args[0]} failed: {(proc.stderr or proc.stdout).strip()[:300]}")
     return proc.stdout.strip()

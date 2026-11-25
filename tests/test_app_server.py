@@ -78,8 +78,9 @@ class AppServerTests(unittest.TestCase):
         real_tmux = support.REAL_TMUX
         with mock.patch.object(runner, "tmux", real_tmux), mock.patch.object(runner, "is_running", lambda a: real_tmux("has-session", "-t", f"={runner.session_name(a)}")[0]):
             self.addCleanup(support.end_tmux)
-            ok, out = real_tmux("new-session", "-d", "-s", runner.session_name("dev-qa"), "-x", "100", "-y", "30",
-                                "sh", "-c", "PS1='$ ' exec sh -i")
+            shell = (["powershell", "-NoLogo", "-NoProfile"] if support.WINDOWS  # psmux; sh isn't on Windows' PATH
+                     else ["sh", "-c", "PS1='$ ' exec sh -i"])
+            ok, out = real_tmux("new-session", "-d", "-s", runner.session_name("dev-qa"), "-x", "100", "-y", "30", *shell)
             self.assertTrue(ok, out)
             support.note_tmux()
             self.assertTrue(self.call("show_terminal", agent_id="dev-qa")[1]["data"]["shown"])
@@ -105,6 +106,8 @@ class AppServerTests(unittest.TestCase):
                         return True
                 return False
 
+            if support.WINDOWS:  # PowerShell takes a few seconds to start, and drops keys sent before its prompt
+                self.assertTrue(seen(b"PS ", 30))
             response, _ = self.request("POST", "/v1/term/input", {"id": term_id, "data": "echo page-$((40+2))\r"},
                                        {"Cookie": self.cookie, "X-Lago-Web": "1"})
             self.assertEqual(response.status, 200)

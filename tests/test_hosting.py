@@ -49,6 +49,14 @@ class HostedServerTests(unittest.TestCase):
         conn.close()
 
 
+try:
+    import cryptography  # noqa: F401  (hosted Lago's image has it; a desktop may not)
+    HAS_CRYPTOGRAPHY = True
+except ImportError:
+    HAS_CRYPTOGRAPHY = False
+
+
+@unittest.skipUnless(HAS_CRYPTOGRAPHY, "the cryptography package isn't installed (hosted Lago has it)")
 class FileVaultTests(unittest.TestCase):
     def setUp(self):
         support.reset()

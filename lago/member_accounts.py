@@ -9,8 +9,11 @@ reads the account a work session or run was started with). Someone who hasn't co
 can't start work, so nobody spends another person's subscription.
 """
 
+import os
 import re
+import shutil
 import subprocess
+import sys
 
 import accounts
 import config_store
@@ -86,8 +89,12 @@ def status(login):
         out["claude"] = bool(accounts.status(m["account"], refresh=True).get("logged_in"))
     if m.get("codex"):
         try:
-            proc = subprocess.run(["codex", "login", "status"], capture_output=True, text=True, timeout=20,
-                                  env={"CODEX_HOME": m["codex"], "PATH": "/usr/bin:/bin:/usr/local/bin:" + str(config_store.Path.home() / ".npm-global/bin")})
+            if sys.platform == "win32":  # Windows needs its own variables, and finds npm's codex.cmd only by which()
+                argv, env = [shutil.which("codex") or "codex"], {**os.environ, "CODEX_HOME": m["codex"]}
+            else:
+                argv = ["codex"]
+                env = {"CODEX_HOME": m["codex"], "PATH": "/usr/bin:/bin:/usr/local/bin:" + str(config_store.Path.home() / ".npm-global/bin")}
+            proc = subprocess.run([*argv, "login", "status"], capture_output=True, text=True, timeout=20, env=env)
             out["codex"] = "Logged in" in (proc.stdout + proc.stderr)
         except (OSError, subprocess.TimeoutExpired):
             pass

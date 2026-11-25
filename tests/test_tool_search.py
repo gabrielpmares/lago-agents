@@ -1,6 +1,7 @@
 """MCP tools load when first needed: an agent with a fixed tool list keeps ToolSearch, without
 which Claude Code sends every MCP tool's full definition on every turn."""
 
+import json
 import unittest
 from unittest import mock
 
@@ -21,8 +22,10 @@ class ToolSearchTests(unittest.TestCase):
                 mock.patch.object(runner, "is_running", return_value=False), \
                 mock.patch.object(runner, "new_session", return_value=(True, "")) as new_session:
             team.start(config_store.ORCHESTRATOR_ID)
-        script = new_session.call_args.args[1].read_text()
-        return script.split("--tools ")[1].split(" ")[0].split(",") if "--tools " in script else None
+        script = new_session.call_args.args[1]
+        args_file = script.parent / "claude-args.json"  # on Windows the arguments go here (win_exec.py)
+        args = json.loads(args_file.read_text()) if args_file.exists() else script.read_text().split(" ")
+        return args[args.index("--tools") + 1].split(",") if "--tools" in args else None
 
     def test_a_fixed_tool_list_keeps_tool_search(self):
         tools = self.launch_tools({"name": "orchestrator", "body": "", "tools": ["Read", "Glob"]})

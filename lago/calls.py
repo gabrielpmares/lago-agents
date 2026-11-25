@@ -18,7 +18,7 @@ if Claude is failing (overloaded, a usage limit, an API error) he tells you so a
 voice, once per thing you said; and the phone shows why he's quiet.
 
 The call lives in CALL_PATH, so the hook process that speaks Lago's replies sees it too
-(and touches SPOKE_PATH whenever it speaks on a call).
+(and writes the time to SPOKE_PATH whenever it speaks on a call).
 Settings, `calls` in config.json: {"ring": true, "wait_minutes": 10,
 "kinds": ["stuck", "decisions", "crashes"]}.
 """
@@ -39,7 +39,7 @@ from config_store import STATE_DIR
 
 CALL_PATH = STATE_DIR / "remote" / "call.json"
 LOG_PATH = STATE_DIR / "remote" / "calls.json"   # what rang and when, for the limits
-SPOKE_PATH = STATE_DIR / "remote" / "call-spoke"  # touched whenever he speaks on a call
+SPOKE_PATH = STATE_DIR / "remote" / "call-spoke"  # the time he last spoke on a call
 STALL_SECONDS = 20
 SLOW_SECONDS = 45
 RING_SECONDS = 45
@@ -236,14 +236,18 @@ def say(call_id, text):
 
 
 def spoke():
-    """He said something on the call (voice.speak_reply)."""
+    """He said something on the call (voice.speak_reply). The time is written into the file:
+    Windows stamps files from a coarser clock than time.time(), so a file's own time can come
+    out a little before the moment you asked, even when he spoke after."""
     SPOKE_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    SPOKE_PATH.touch()
+    SPOKE_PATH.write_text(repr(time.time()))
 
 
 def _spoke_at():
     try:
-        return SPOKE_PATH.stat().st_mtime
+        return float(SPOKE_PATH.read_text() or 0)
+    except ValueError:
+        return SPOKE_PATH.stat().st_mtime  # written by an older version
     except OSError:
         return 0
 
