@@ -2,6 +2,7 @@
 # Install or update the Lago sync server. Run as root on the server, from the folder
 # holding lago_sync/, requirements.txt and deploy/ (see sync-server/README.md).
 set -euo pipefail
+umask 022  # the service runs as lagosync and must read /opt/lago-sync
 cd "$(dirname "$0")/.."
 
 id lagosync >/dev/null 2>&1 || useradd --system --home /var/lib/lago-sync --shell /usr/sbin/nologin lagosync
