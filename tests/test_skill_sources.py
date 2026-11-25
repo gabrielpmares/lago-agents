@@ -24,6 +24,7 @@ def make_repo(root, skills):
 GOOD = "---\nname: sql-style\ndescription: How we write SQL.\n---\n# SQL style\n"
 
 
+@support.unix_only  # its repositories are local paths
 class SkillSourceTests(unittest.TestCase):
     def setUp(self):
         support.reset()

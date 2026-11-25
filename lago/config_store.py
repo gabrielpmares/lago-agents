@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -32,6 +33,40 @@ STATE_DIR.mkdir(parents=True, exist_ok=True)
 # Hosted Lago (hosting/): one customer's copy in its own container, reached in a browser
 # through the host's proxy; no desktop, no keyring, no sudo.
 HOSTED = os.environ.get("LAGO_HOSTED") == "1"
+
+
+def utf8_mode():
+    """Windows reads and writes text in an old code page unless Python is told otherwise: start
+    this program again in UTF-8 mode, which what it starts inherits. (Elsewhere it's UTF-8.)"""
+    if sys.platform != "win32":
+        return
+    first = os.environ.pop("LAGO_UTF8_PARENT", "")
+    if sys.flags.utf8_mode:
+        os.environ["PYTHONUTF8"] = "1"
+        if first.isdigit():
+            _end_with(int(first))
+        return
+    import subprocess
+    sys.exit(subprocess.call([sys.executable, *sys.orig_argv[1:]],
+                             env={**os.environ, "PYTHONUTF8": "1", "LAGO_UTF8_PARENT": str(os.getpid())}))
+
+
+def _end_with(pid):
+    """Stop when that process does: ending a program on Windows leaves what it started."""
+    import ctypes
+    import threading
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        os._exit(1)
+
+    def wait():
+        kernel32.WaitForSingleObject(ctypes.c_void_p(handle), 0xffffffff)
+        os._exit(1)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 # Conversations, attachments and backups: yours alone, whatever the umask or the parent's mode.
 for _private in (STATE_DIR, DATA_DIR):
     try:

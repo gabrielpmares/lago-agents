@@ -110,6 +110,7 @@ class CodexProviderTests(unittest.TestCase):
         self.assertEqual((numbers["context_tokens"], numbers["rate_limits"]["primary"]["used_percent"]), (1000, 42.0))
         self.assertIsNone(transcripts.find("codex:../../etc"))
 
+    @support.unix_only
     def test_conversation_loop_runs_turns_and_finishes_tasks(self):
         task = team.assign("dev-qa", "Write tests", "Cover the cart", from_agent="dev-lead")
         prompts = [f"[Lago task #{task} from Lead]\nTitle: Write tests\n\nCover the cart", "Also the checkout"]
@@ -136,6 +137,7 @@ class CodexProviderTests(unittest.TestCase):
         self.assertEqual(done["status"], "done")
         self.assertIn("Done: [Lago task", done["result"])
 
+    @support.unix_only
     def test_failed_turn_goes_idle_with_the_error(self):
         (self.bin / "codex").write_text("#!/bin/sh\necho '{\"type\":\"turn.failed\",\"error\":{\"message\":\"token expired\"}}'\nexit 1\n")
         run = config_store.STATE_DIR / "runs" / "dev-lead"
@@ -148,6 +150,7 @@ class CodexProviderTests(unittest.TestCase):
                 codex_session.main("dev-lead")
         self.assertIn("token expired", hub.get_state("dev-lead")["detail"])
 
+    @support.unix_only
     def test_test_reports_login_problems(self):
         (self.bin / "codex").write_text("#!/bin/sh\necho '{\"type\":\"turn.failed\",\"error\":{\"message\":\"Your access token could not be refreshed.\"}}'\n")
         self.assertEqual(codex_runtime.test(), {"ok": False, "message": "Your access token could not be refreshed."})

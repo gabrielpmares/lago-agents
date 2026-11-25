@@ -23,6 +23,7 @@ from pathlib import Path
 import activity
 import agentdefs
 import config_store
+import desktop
 
 FORMAT = "lago-team/1"
 APP_DIR = config_store.DATA_DIR  # paths in a bundle are relative to your data folder
@@ -196,4 +197,4 @@ def _link_new(names):
             continue
         if not link.exists() and not link.is_symlink():
             link.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(target, link)
+            desktop.link(link, target)

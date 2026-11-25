@@ -225,7 +225,7 @@ def launch(session_id, project_id, command, note):
     run_dir = STATE_DIR / "runs" / session_id
     run_dir.mkdir(parents=True, exist_ok=True)
     script = run_dir / "launch.sh"
-    script.write_text(f"""#!/usr/bin/env bash
+    runner.write_script(script, f"""#!/usr/bin/env bash
 # Written by Lago Agents: {note}
 {command}
 code=$?

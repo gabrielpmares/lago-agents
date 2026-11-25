@@ -20,6 +20,7 @@ import json
 import re
 import shlex
 import shutil
+import desktop
 from pathlib import Path
 
 RUNTIMES = ("claude", "codex")
@@ -114,7 +115,7 @@ def link_skills(skills_dir, codex_skills=Path.home() / ".codex" / "skills"):
     for skill in sorted(Path(skills_dir).glob("*/SKILL.md")):
         target = codex_skills / skill.parent.name
         if not target.exists() and not target.is_symlink():
-            target.symlink_to(skill.parent)
+            desktop.link(target, skill.parent)
             linked.append(skill.parent.name)
     return linked
 

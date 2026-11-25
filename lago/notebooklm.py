@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 import config_store
+from detach import DETACHED
 
 PACKAGE = "notebooklm-py[browser]==0.8.5"
 TOOL_DIR = config_store.SESSIONS_DIR / "tools" / "notebooklm"
@@ -95,7 +96,7 @@ def connect():
     if not argv:
         return {"ok": True, "message": f"Run `{' '.join(runner.attach_argv(SESSION))}` in a terminal "
                                        "to finish signing in."}
-    subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen(argv, **DETACHED, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return {"ok": True, "message": "A terminal opened: sign in to Google there, then press Check."}
 
 

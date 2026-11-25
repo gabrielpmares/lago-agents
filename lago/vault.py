@@ -87,7 +87,7 @@ class MacKeychainBackend:
 
 
 class WindowsBackend:
-    """On Windows (Lago in WSL), where there's rarely a Secret Service: each value encrypted
+    """On Windows, where there's no Secret Service (in WSL, rarely): each value encrypted
     with Windows' DPAPI for your Windows account (the protection Windows' Credential Manager
     uses), through PowerShell, and kept in a file of yours. Only your Windows login can read
     it back. Values travel on stdin, base64-encoded, never on a command line."""
@@ -229,7 +229,7 @@ def backend():
             import desktop
             if sys.platform == "darwin":
                 _backend = MacKeychainBackend()
-            elif desktop.IS_WSL and not _keyring_usable():
+            elif desktop.IS_WINDOWS or (desktop.IS_WSL and not _keyring_usable()):
                 _backend = WindowsBackend()
             else:
                 _backend = KeyringBackend()
@@ -319,6 +319,7 @@ def _shell_quote(value):
 if __name__ == "__main__":
     # `vault.py --env <agent>`: export lines for the agent's launch script, read by `eval`.
     if len(sys.argv) == 3 and sys.argv[1] == "--env":
+        sys.stdout.reconfigure(newline="\n")  # a shell reads this: no carriage returns on Windows
         try:
             for key, value in env_for(sys.argv[2]).items():
                 print(f"export {key}={_shell_quote(value)}")

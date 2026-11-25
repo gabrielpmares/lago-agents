@@ -5,17 +5,23 @@ plays a sound, a sandbox for setup scripts you didn't write, what a process is, 
 and background services.
 """
 
+import json
 import os
 import plistlib
 import re
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import time
 import webbrowser
 from pathlib import Path
 
+from detach import DETACHED
+
 IS_MAC = sys.platform == "darwin"
+IS_WINDOWS = sys.platform == "win32"  # natively; in WSL it's IS_WSL
 
 
 def _is_wsl():
@@ -63,6 +69,8 @@ def terminal_argv(command):
         return ["osascript", "-e", script]
     if IS_WSL:
         return _windows_terminal_argv(command)
+    if IS_WINDOWS:
+        return _native_terminal_argv(command)
     preferred = os.path.basename(os.environ.get("TERMINAL", ""))
     for name, args in sorted(TERMINALS, key=lambda t: t[0] != preferred):
         path = shutil.which(name)
@@ -80,7 +88,7 @@ def color_scheme():
         except (OSError, subprocess.TimeoutExpired):
             return None
         return "dark" if "Dark" in out else "light"
-    if IS_WSL:
+    if IS_WSL or IS_WINDOWS:
         return _windows_color_scheme()
     try:
         out = subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
@@ -140,6 +148,8 @@ def sandbox_argv(argv, folder, env=None):
     your keys, your config or your environment: only `env` (a dict) is set."""
     if IS_MAC:
         return _seatbelt_argv(argv, folder, env)
+    if IS_WINDOWS:  # no counterpart
+        return None
     bwrap = shutil.which("bwrap")
     if not bwrap:
         return None
@@ -207,9 +217,11 @@ def open_target(target):
     """Open a URL in the browser, or a file or folder in its usual app. True if it started."""
     if IS_WSL:
         return _windows_open(str(target))
+    if IS_WINDOWS:
+        return _native_open(target)
     command = ["open", str(target)] if IS_MAC else ["xdg-open", str(target)]
     try:
-        subprocess.Popen(command, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(command, **DETACHED, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return True
     except OSError:
         return False
@@ -233,7 +245,7 @@ def open_url(url):
 
 
 def _app_browser():
-    if IS_WSL:
+    if IS_WSL or IS_WINDOWS:
         return _windows_app_browser()
     for name, mac_path in APP_BROWSERS:
         if IS_MAC and mac_path and Path(mac_path).exists():
@@ -280,6 +292,8 @@ def _window_profile(profile_dir=None):
         local = windows_env("LOCALAPPDATA")
         return local + "\\lago-agents\\window" if local else None
     profile = Path(profile_dir or Path.home() / ".local" / "state" / "lago-agents" / "window")
+    if IS_WINDOWS and not profile_dir:
+        profile = Path(os.environ["LOCALAPPDATA"]) / "lago-agents" / "window"
     profile.mkdir(parents=True, exist_ok=True)
     return str(profile)
 
@@ -287,11 +301,11 @@ def _window_profile(profile_dir=None):
 def open_app_window(url):
     """Bring up another window on an app that's already running (a second launch)."""
     browser = _app_browser()
-    if browser and (IS_WSL or not _has_pywebview()):
+    if browser and (IS_WSL or IS_WINDOWS or not _has_pywebview()):
         profile = _window_profile()
-        argv = [browser, f"--app={url}"] + ([f"--user-data-dir={profile}"] if IS_WSL and profile else [])
+        argv = [browser, f"--app={url}"] + ([f"--user-data-dir={profile}"] if (IS_WSL or IS_WINDOWS) and profile else [])
         try:
-            subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(argv, **DETACHED, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return
         except OSError:
             pass
@@ -310,6 +324,9 @@ def _has_pywebview():
 
 def process_command(pid):
     """A process's command line as a list (empty when it's gone): /proc on Linux, ps elsewhere."""
+    if IS_WINDOWS:
+        line = _windows_process(pid).get("CommandLine") or ""
+        return [quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', line)]
     proc = Path(f"/proc/{int(pid)}/cmdline")
     if proc.exists():
         try:
@@ -325,6 +342,8 @@ def process_command(pid):
 
 def process_name(pid):
     """A process's program name ("claude"), or "" when it's gone."""
+    if IS_WINDOWS:
+        return (_windows_process(pid).get("Name") or "").removesuffix(".exe")
     comm = Path(f"/proc/{int(pid)}/comm")
     if comm.exists():
         try:
@@ -341,6 +360,8 @@ def process_name(pid):
 def process_start(pid):
     """When a process started, as a comparable token (so a reused pid isn't mistaken for it),
     or None when it's gone."""
+    if IS_WINDOWS:
+        return _windows_process(pid).get("Started") or None
     stat = Path(f"/proc/{int(pid)}/stat")
     if stat.exists():
         try:
@@ -354,9 +375,39 @@ def process_start(pid):
     return out or None
 
 
+def process_alive(pid):
+    """Whether a process is still running."""
+    if IS_WINDOWS:  # os.kill(pid, 0) there sends Ctrl+C
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        kernel32.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+        return code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(int(pid), 0)
+    except OSError:
+        return False
+    return True
+
+
+def end_group(pid, sig):
+    """Signal a process started DETACHED and what it started (`sig` None: kill them)."""
+    if IS_WINDOWS:
+        subprocess.run(["taskkill", "/pid", str(int(pid)), "/t", "/f"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    os.killpg(pid, signal.SIGKILL if sig is None else sig)
+
+
 def claude_processes():
     """Claude Code processes of yours: [{"pid", "cwd", "args" (list), "started", "lago"}] where
     "lago" says Lago Agents started it (LAGO_AGENT_ID in its environment)."""
+    if IS_WINDOWS:
+        return _windows_claude_processes()
     uid, found = os.getuid(), []
     if Path("/proc").is_dir() and not IS_MAC:
         for proc in Path("/proc").iterdir():
@@ -547,6 +598,138 @@ def tailscale_cli():
     return str(app) if app.exists() else "tailscale"
 
 
+# ---------------------------------------------------------------- Windows, natively
+#
+# Agents run in psmux (tmux for Windows, see runner.py) and their launch scripts in Git Bash,
+# which Claude Code on Windows uses too.
+
+def bash():
+    """bash; on Windows, Git's. Not the one in System32, which is WSL's."""
+    if not IS_WINDOWS:
+        return "bash"
+    candidates = [os.environ.get("CLAUDE_CODE_GIT_BASH_PATH")]
+    git = shutil.which("git")
+    if git:
+        candidates += [parent / "bin" / "bash.exe" for parent in list(Path(git).resolve().parents)[:3]]
+    candidates += [Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"]
+    for path in candidates:
+        if path and Path(path).is_file():
+            return str(path)
+    raise FileNotFoundError("Git Bash wasn't found: install Git for Windows (https://git-scm.com)")
+
+
+def shell():
+    """The shell a command line of Lago's runs in."""
+    return bash() if IS_WINDOWS else "sh"
+
+
+def link(path, target):
+    """Link `path` to `target`. Windows lets few people make symbolic links: there a folder
+    becomes a junction and a file a hard link, which need no permission."""
+    try:
+        os.symlink(target, path, target_is_directory=os.path.isdir(target))
+    except OSError:
+        if not IS_WINDOWS:
+            raise
+        if os.path.isdir(target):
+            import _winapi
+            _winapi.CreateJunction(str(target), str(path))
+        else:
+            os.link(target, path)
+
+
+def is_link(path):
+    """A symbolic link or, on Windows, a junction."""
+    if os.path.islink(path):
+        return True
+    try:
+        return IS_WINDOWS and os.lstat(path).st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except OSError:
+        return False
+
+
+# What Windows would run rather than show. Opening a file an agent made must never run it.
+PROGRAMS = {".exe", ".com", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".scr",
+            ".hta", ".cpl", ".lnk", ".pif", ".reg", ".py", ".pyw", ".jar", ".url", ".msc", ".application", ".appref-ms"}
+
+
+def rule_path(path):
+    """A path as Claude Code's permission rules name it: on Windows, C:\\Users is /c/Users."""
+    path = str(path)
+    if IS_WINDOWS:
+        path = re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), path.replace("\\", "/"))
+    return path
+
+
+def _native_open(target):
+    try:
+        if not re.match(r"https?://", str(target), re.I) and Path(target).suffix.lower().rstrip(". ") in PROGRAMS:
+            subprocess.Popen(["explorer.exe", "/select,", str(Path(target))])  # show it in its folder
+            return True
+        os.startfile(str(target))
+        return True
+    except OSError:
+        return False
+
+
+def _native_terminal_argv(command):
+    """A Windows Terminal window (else a console window) running `command` in Git Bash. It
+    travels in a script that removes itself, not through Windows Terminal's quoting."""
+    import tempfile
+    fd, script = tempfile.mkstemp(prefix="lago-terminal-", suffix=".sh")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(f'rm -f "$0"\ncd\n{command}\n')
+    inner = [bash(), Path(script).as_posix()]
+    wt = shutil.which("wt.exe")
+    return [wt, "-w", "new", *inner] if wt else [shutil.which("conhost.exe") or "conhost.exe", *inner]
+
+
+def _powershell_json(script):
+    try:
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                              "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + script],
+                             capture_output=True, encoding="utf-8", timeout=20, **DETACHED).stdout.strip()
+        return json.loads(out) if out else []
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+PROCESS_FIELDS = ("ProcessId, ParentProcessId, Name, CommandLine, @{n='Started'; e={if ($_.CreationDate) "
+                  "{([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds()}}}")
+
+
+def _windows_process(pid):
+    found = _powershell_json(f"Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}' | "
+                             f"Select-Object {PROCESS_FIELDS} | ConvertTo-Json -Compress")
+    return found if isinstance(found, dict) else {}
+
+
+def _windows_claude_processes():
+    """Windows doesn't tell a process's folder or environment: "cwd" is "", and "lago" is
+    whether one of Lago's psmux sessions started it."""
+    rows = _powershell_json(f"ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Select-Object {PROCESS_FIELDS})")
+    by_pid = {row["ProcessId"]: row for row in rows}
+
+    def lago(row):
+        for _ in range(12):
+            if "lago-agents" in (row.get("CommandLine") or "") and \
+                    (row.get("Name") or "").lower() in ("psmux.exe", "tmux.exe", "pmux.exe", "bash.exe", "python.exe"):
+                return True
+            row = by_pid.get(row["ParentProcessId"])
+            if not row:
+                return False
+        return False
+
+    found = []
+    for row in rows:
+        if (row.get("Name") or "").lower() != "claude.exe":
+            continue
+        args = [quoted or plain for quoted, plain in re.findall(r'"([^"]*)"|(\S+)', row.get("CommandLine") or "")]
+        found.append({"pid": row["ProcessId"], "cwd": "", "args": args, "started": (row.get("Started") or 0) / 1000,
+                      "lago": lago(row)})
+    return found
+
+
 # ---------------------------------------------------------------- Windows, through WSL
 #
 # Lago runs in a WSL distribution (Ubuntu, Debian...), where tmux, Claude Code and the agents
@@ -624,7 +807,7 @@ def _windows_open(target):
     wslview = shutil.which("wslview")
     command = [wslview, target] if wslview else [windows_program("explorer.exe") or "explorer.exe", target]
     try:
-        subprocess.Popen(command, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        subprocess.Popen(command, **DETACHED, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          cwd=str(windows_drive() or Path.home()))
         return True
     except OSError:
@@ -633,7 +816,7 @@ def _windows_open(target):
 
 def _windows_app_browser():
     """Windows' Edge (always there on Windows 10 and 11), else Chrome or Brave."""
-    drive = windows_drive()
+    drive = Path(os.environ.get("SystemDrive", "C:") + "\\") if IS_WINDOWS else windows_drive()
     if drive is None:
         return None
     for relative in WINDOWS_BROWSERS:
@@ -645,7 +828,7 @@ def _windows_app_browser():
 
 def _windows_color_scheme():
     """Windows' app mode (Settings, Personalization, Colors)."""
-    reg = windows_program("reg.exe")
+    reg = shutil.which("reg.exe") if IS_WINDOWS else windows_program("reg.exe")
     if not reg:
         return None
     try:
@@ -705,7 +888,7 @@ def wsl_keep_alive(socket="lago-agents"):
               f"-ArgumentList {ps_quote(' '.join(arguments))}")
     try:
         subprocess.Popen([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **DETACHED,
                          cwd=str(windows_drive() or Path.home()))
         return True
     except OSError:

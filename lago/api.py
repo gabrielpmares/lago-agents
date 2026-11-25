@@ -7,6 +7,7 @@ everything else runs in a worker thread so the window never freezes.
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -26,6 +27,7 @@ import calls
 import codex_runtime
 import company
 import config_store
+from detach import DETACHED
 import dashboard
 import decisions
 import desktop
@@ -2351,12 +2353,12 @@ class Api:
     def open_external(self, agent_id):
         if not runner.is_running(agent_id):
             raise ApiError("This agent isn't running")
-        command = " ".join(runner.attach_argv(agent_id))
+        command = shlex.join(runner.attach_argv(agent_id))
         argv = desktop.terminal_argv(command)
         if not argv:
             raise ApiError(f"No terminal app found (set $TERMINAL). Attach with: {command}")
         try:
-            subprocess.Popen(argv, start_new_session=True,
+            subprocess.Popen(argv, **DETACHED,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as error:
             raise ApiError(f"Couldn't open a terminal: {error}") from error
@@ -2629,7 +2631,7 @@ class Api:
         if not isinstance(pid, int) or pid <= 1:
             raise ApiError("Invalid process id")
         try:
-            if desktop.process_name(pid) != "claude":
+            if desktop.process_name(pid) not in ("claude", "claude.exe"):
                 raise ApiError("That process isn't a Claude Code session anymore")
             os.kill(pid, signal.SIGTERM)
         except OSError as error:

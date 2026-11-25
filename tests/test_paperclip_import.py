@@ -180,7 +180,7 @@ class LocalTests(Base):
         self.assertEqual((items["NOR-4"]["status"], items["NOR-4"]["open"]), ("done", False))
         self.assertEqual(items["NOR-1"]["goal_id"], g2["id"])
         attachment = items["NOR-3"]["body"].split("- ")[-1].strip()
-        self.assertTrue(attachment.endswith("NOR-3/crash.log"))
+        self.assertTrue(attachment.replace("\\", "/").endswith("NOR-3/crash.log"))
         self.assertEqual(Path(os.path.expanduser(attachment)).read_text(), "conflict at 10:42\n")
 
         if fx.encrypt("x"):
@@ -204,6 +204,7 @@ class LocalTests(Base):
         self.assertEqual(second["done"], [])
         self.assertEqual(len(agentdefs.catalog()), 3)
 
+    @support.unix_only
     def test_a_fresh_backup_asks_paperclips_own_command_and_says_why_when_it_cannot(self):
         root = fx.make_instance(self.home)
         bin_dir = support.TMP / "bin"

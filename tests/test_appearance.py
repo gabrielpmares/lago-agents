@@ -23,6 +23,7 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(config_store.load()["appearance"], "light")
         self.window.set_terminal_theme.assert_called_with("light")
 
+    @support.unix_only
     def test_auto_follows_the_desktop(self):
         desktop = mock.Mock(stdout="'prefer-dark'\n")
         with mock.patch("subprocess.run", return_value=desktop), mock.patch("desktop.IS_MAC", False):  # GNOME's setting

@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import config_store
+import desktop
+from detach import DETACHED, outliving
 from config_store import STATE_DIR
 
 LOG_DIR = STATE_DIR / "services"
@@ -111,8 +113,8 @@ def run(project_id, project, name, command):
     with open(log, "ab") as out:
         out.write(f"\n$ {command}\n".encode())
         out.flush()
-        subprocess.Popen(["bash", "-lc", command], cwd=cwd, stdin=subprocess.DEVNULL,
-                         stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        subprocess.Popen(outliving([desktop.bash(), "-lc", command]), cwd=cwd, stdin=subprocess.DEVNULL,
+                         stdout=out, stderr=subprocess.STDOUT, **DETACHED)
     return str(log)
 
 

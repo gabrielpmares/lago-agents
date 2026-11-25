@@ -28,7 +28,7 @@ class DocumentTests(unittest.TestCase):
 
     def test_plan_files_are_found_and_revised(self):
         plan = self.folder / ".claude/plans/checkout.md"
-        plan.write_text("# Plan\nstep 1\n")
+        plan.write_bytes(b"# Plan\nstep 1\n")
         docs = documents.sync(self.ws)
         self.assertEqual([(d["title"], d["revisions"]) for d in docs], [("checkout", 1)])
         documents.sync(self.ws)

@@ -29,7 +29,6 @@ Full days stay on disk for him to grep when you mention them.
     memory.py --threads                rebuild "where things stand" from the recent notes
 """
 
-import fcntl
 import json
 import os
 import re
@@ -42,6 +41,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import accounts  # noqa: E402
 import config_store  # noqa: E402
+from detach import DETACHED, outliving  # noqa: E402
+import filelock  # noqa: E402
 import hub  # noqa: E402
 import token_usage  # noqa: E402
 import transcripts  # noqa: E402
@@ -335,7 +336,7 @@ def summarize(session_id):
     MEMORY_DIR.mkdir(parents=True, exist_ok=True)
     DAYS_DIR.mkdir(exist_ok=True)
     with open(LOCK_FILE, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        filelock.lock(lock)
         if summarized(session_id):
             return False
         items = _not_written_down(session_id)
@@ -381,16 +382,16 @@ def _markdown(value):
 
 
 def summarize_later(session_id):
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--summarize", session_id],
+    subprocess.Popen(outliving([sys.executable, str(Path(__file__).resolve()), "--summarize", session_id]),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                     stderr=subprocess.DEVNULL, **DETACHED)
 
 
 def rotate_later(clear=False):
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--rotate"]
-                     + (["--clear"] if clear else []),
+    subprocess.Popen(outliving([sys.executable, str(Path(__file__).resolve()), "--rotate"]
+                     + (["--clear"] if clear else [])),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                     stderr=subprocess.DEVNULL, **DETACHED)
 
 
 LOCAL_COMMAND_TAGS = ("<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-", "<command-name>")
@@ -515,7 +516,7 @@ def update_threads(news, heading, body):
         name=name, news=news, heading=heading, body=body,
         threads=threads() or "(nothing yet)", sessions=_sessions_text()), json_reply=False)
     with open(LOCK_FILE, "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        filelock.lock(lock)
         save_threads("\n".join(line for line in reply.splitlines() if line.lstrip().startswith(("-", "*"))))
 
 
@@ -562,10 +563,10 @@ Session #{id} in {place}: "{title}"
 
 
 def session_closed_later(workspace_id):
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--session-closed",
-                      str(workspace_id)],
+    subprocess.Popen(outliving([sys.executable, str(Path(__file__).resolve()), "--session-closed",
+                      str(workspace_id)]),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                     stderr=subprocess.DEVNULL, **DETACHED)
 
 
 def session_closed(workspace_id):

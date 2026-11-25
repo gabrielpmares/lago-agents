@@ -58,7 +58,7 @@ logged in. Optional: `gh`, Tailscale, Docker, and `ffmpeg` for talking to Lago. 
 
 **Windows** 10 (21H2 or newer) or 11, with [WSL 2](https://learn.microsoft.com/windows/wsl/install)
 and a Linux distribution in it (Ubuntu or Debian): agents, tmux and Claude Code run there, and
-the app opens in an Edge (or Chrome) window on Windows. See [On Windows](#on-windows) below.
+the app opens in an Edge (or Chrome) window on Windows. See [On Windows](#on-windows-through-wsl) below.
 
 **Linux:** any desktop with GTK 3 and WebKit2GTK 4.1 (GNOME, KDE Plasma, Xfce, Cinnamon...,
 on Wayland or X11), plus:
@@ -129,10 +129,30 @@ What's different on a Mac:
 | Terminal windows | iTerm if it's installed, else Terminal |
 | Agents built from GitHub | Their install scripts run in macOS's own sandbox (`sandbox-exec`) instead of bubblewrap: their folder only, nothing private |
 
-### On Windows
+### On Windows, without WSL (early)
+
+Lago Agents also runs directly on Windows 10 (1809 or newer) and 11. It needs Python 3.11+, Git for
+Windows (its Git Bash runs the launch scripts), Claude Code for Windows, logged in, and
+[psmux](https://github.com/psmux/psmux), a tmux for Windows that keeps agents running. In PowerShell:
+
+```powershell
+winget install Python.Python.3.13 Git.Git marlocarlo.psmux
+irm https://claude.ai/install.ps1 | iex        # Claude Code, then run `claude` once to log in
+git clone https://github.com/gabrielpmares/lago-agents; cd lago-agents
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+**Lago Agents** is then in the Start menu and opens in an Edge app window. Agents keep working when
+you close it; `psmux -L lago-agents kill-server` stops them all. Secrets are encrypted with DPAPI.
+
+Not there yet: background services (the scheduler runs while the app is open), recording the
+microphone, the sandbox for agents built from GitHub (so they can't be built), the company tailnet,
+and the list of other Claude sessions' folders.
+
+### On Windows, through WSL
 
 Lago Agents runs inside WSL, the Linux that comes with Windows: tmux, which keeps every agent's
-session running, has no Windows version. In PowerShell:
+session running, has no Windows version of its own. In PowerShell:
 
 ```powershell
 wsl --install -d Ubuntu               # once; restart Windows if it asks, then open Ubuntu

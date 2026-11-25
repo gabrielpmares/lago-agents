@@ -13,6 +13,7 @@ message, tasks it forgot to complete, Lago's spoken reply, idle). Ctrl+C interru
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -21,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config_store  # noqa: E402
+import desktop  # noqa: E402
+from detach import DETACHED  # noqa: E402
 import hub  # noqa: E402
 import transcripts  # noqa: E402
 
@@ -83,8 +86,9 @@ def _held(agent_id):
 def run_turn(agent_id, text, args, cwd):
     """Run one `codex exec`. Returns (thread id or None, last message, error or None)."""
     thread, last, error = None, "", None
+    args = [shutil.which(args[0]) or args[0], *args[1:]]  # on Windows it's codex.cmd
     proc = subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+                            stderr=subprocess.DEVNULL, text=True, **DETACHED)
     try:
         try:
             proc.stdin.write(text)
@@ -110,11 +114,11 @@ def run_turn(agent_id, text, args, cwd):
         proc.stdout.close()
         proc.wait()
     except KeyboardInterrupt:
-        os.killpg(proc.pid, signal.SIGINT)
+        desktop.end_group(proc.pid, signal.SIGINT)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            desktop.end_group(proc.pid, None)
         error = "Interrupted"
         _say("\n(interrupted)", GREY)
     if proc.returncode not in (0, None) and not error:

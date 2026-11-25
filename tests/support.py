@@ -6,6 +6,8 @@ import os
 import shutil
 import sys
 import tempfile
+import time
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +41,8 @@ import desktop  # noqa: E402
 # Tests see plain Linux even when they run in WSL (test_desktop.py's WslTests switch it on),
 # so none of them opens Windows' browser or starts a Windows process.
 desktop.IS_WSL = False
+WINDOWS = sys.platform == "win32"
+unix_only = unittest.skipIf(WINDOWS, "about Linux or macOS, or it needs a Unix program")
 
 # Service definitions a test writes land here, not in ~/.config/systemd or ~/Library/LaunchAgents.
 desktop.SYSTEMD_DIR = TMP / "systemd-user"
@@ -121,11 +125,26 @@ BASE_CONFIG = {
 }
 
 
+def rmtree(path):
+    """Delete a folder, git's read-only files too (Windows won't as they are)."""
+    for file in Path(path).rglob("*") if WINDOWS else ():
+        if file.is_file():
+            file.chmod(0o666)
+    shutil.rmtree(path, ignore_errors=True)
+
+
 def reset():
     """A fresh hub.db and config.json for each test."""
     import hub
     for suffix in ("", "-wal", "-shm"):
-        Path(str(hub.DB_PATH) + suffix).unlink(missing_ok=True)
+        for attempt in range(50):
+            try:
+                Path(str(hub.DB_PATH) + suffix).unlink(missing_ok=True)
+                break
+            except PermissionError:  # Windows: a background loop is just reading it
+                if attempt == 49:
+                    raise
+                time.sleep(0.1)
     hub._migrated = False
     import live
     live._ready = False  # its table goes with the old hub.db

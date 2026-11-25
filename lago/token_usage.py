@@ -13,6 +13,8 @@ same `usage`, so usage is counted once per message id. Subagent transcripts
 
 import argparse
 import json
+import re
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -148,6 +150,8 @@ def read_session(path):
 def project_dir(folder):
     """~/.claude/projects/<folder with / and . turned into ->."""
     name = str(Path(folder).expanduser().resolve()).replace("/", "-").replace(".", "-")
+    if os.name == "nt":  # C:\\Users\\me is C--Users-me
+        name = re.sub(r"[^A-Za-z0-9]", "-", name)
     return PROJECTS / name
 
 

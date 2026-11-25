@@ -59,6 +59,7 @@ class SandboxTests(unittest.TestCase):
         self.folder = support.TMP / "tool"
         self.folder.mkdir(parents=True, exist_ok=True)
 
+    @support.unix_only
     def test_your_private_folders_stay_out_even_on_your_path(self):
         import desktop
         from pathlib import Path

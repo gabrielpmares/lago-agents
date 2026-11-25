@@ -97,7 +97,8 @@ class SecretRequestTests(unittest.TestCase):
         self.assertNotIn("supersecretvalue", text)
         path = secret_requests.env_file("dev-qa")
         self.assertIn("export STRIPE_KEY='sk_live_supersecretvalue123'", path.read_text())
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if not support.WINDOWS:  # its folder in your profile keeps others out there
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(vault.env_for("dev-qa"), {"STRIPE_KEY": "sk_live_supersecretvalue123"})
         with self.assertRaises(secret_requests.SecretRequestError):
             secret_requests.give(1, "again")

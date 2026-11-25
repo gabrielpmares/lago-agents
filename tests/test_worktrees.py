@@ -69,7 +69,7 @@ class WorktreeTests(unittest.TestCase):
             hub.update_pipeline(pid, status="approved")
             task_id, _ = swarm.run_step(pid, "api")
         body = hub.get_task(task_id)["body"]
-        self.assertIn(".worktrees/p%d-api" % pid, body)
+        self.assertIn(".worktrees/p%d-api" % pid, body.replace("\\", "/"))
         self.assertIn("lago/p%d-api" % pid, body)
         self.assertEqual(swarm._get(pid)["steps"][0]["branch"], "lago/p%d-api" % pid)
 

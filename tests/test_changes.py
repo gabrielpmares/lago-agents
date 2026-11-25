@@ -19,7 +19,7 @@ class ChangesTests(unittest.TestCase):
     def setUp(self):
         support.reset()
         self.repo = support.TMP / "demo"
-        shutil.rmtree(self.repo, ignore_errors=True)
+        support.rmtree(self.repo)
         self.repo.mkdir()
         git(self.repo, "init", "-q", "-b", "main")
         (self.repo / "app.py").write_text("print('one')\n")
@@ -62,7 +62,7 @@ class ChangesTests(unittest.TestCase):
         self.assertIn("+y = 2", changes.diff(self.ws, "feature.py", f"lago/p{pid}-build"))
 
     def test_not_a_repository(self):
-        shutil.rmtree(self.repo / ".git")
+        support.rmtree(self.repo / ".git")
         self.assertEqual(changes.summary(self.ws)["files"], [])
 
 

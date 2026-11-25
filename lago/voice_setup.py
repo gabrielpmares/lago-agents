@@ -19,6 +19,7 @@ from pathlib import Path
 
 import voice
 from config_store import STATE_DIR
+from detach import DETACHED
 
 STATUS_FILE = STATE_DIR / "voice-setup.json"
 LOG_FILE = STATE_DIR / "voice-setup.log"
@@ -70,7 +71,7 @@ def start():
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     with open(LOG_FILE, "w") as log:
         subprocess.Popen([sys.executable, str(Path(__file__).resolve())], stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                         stdout=log, stderr=subprocess.STDOUT, **DETACHED)
 
 
 def _write(state, step="", error=""):

@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_store import STATE_DIR  # noqa: E402
+from detach import DETACHED  # noqa: E402
 
 FOLDER = STATE_DIR / "company-tailnet"
 SOCKET = FOLDER / "tailscaled.sock"
@@ -134,7 +135,7 @@ def login():
     with open(LOGIN_LOG, "w") as log:
         subprocess.Popen([_program("tailscale"), f"--socket={SOCKET}", "up", f"--hostname={HOSTNAME}",
                           "--accept-dns=false", "--reset"], stdout=log, stderr=subprocess.STDOUT,
-                         start_new_session=True)
+                         **DETACHED)
     for _ in range(40):
         url = _pending_auth_url() or status()["auth_url"]
         if url:

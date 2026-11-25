@@ -44,9 +44,11 @@ def _in_wsl():
 
 # Without GTK (macOS, Windows through WSL, or `lago-agents --browser`): the same app, served to
 # a window (app_server.py). In WSL a GTK window works too (WSLg), with --gtk.
-if __name__ == "__main__" and (sys.platform == "darwin" or "--browser" in sys.argv or not _gtk_available()
+if __name__ == "__main__" and (sys.platform in ("darwin", "win32") or "--browser" in sys.argv or not _gtk_available()
                                or (_in_wsl() and "--gtk" not in sys.argv)):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import config_store
+    config_store.utf8_mode()
     import app_server
     views = [a for a in sys.argv[1:] if not a.startswith("--")]
     app_server.serve(views[0].lstrip("#") if views else "")

@@ -16,6 +16,7 @@ import desktop
 import vault
 
 
+@support.unix_only
 class MacTests(unittest.TestCase):
     def setUp(self):
         support.reset()
@@ -88,6 +89,7 @@ class MacTests(unittest.TestCase):
         self.assertAlmostEqual(desktop._etime_start("01-02:03:04"), __import__("time").time() - (86400 + 7384), delta=5)
 
 
+@support.unix_only
 class WslTests(unittest.TestCase):
     """Lago in WSL on Windows: Windows' own programs open its window, links, terminals and
     keep its secrets. Here they're stand-ins that record how they were called."""
@@ -216,10 +218,12 @@ class CertificateTests(unittest.TestCase):
                               capture_output=True, text=True).stdout
         self.assertIn("100.101.102.103", text)
         self.assertIn("127.0.0.1", text)
-        self.assertEqual(oct(remote.KEY_PATH.stat().st_mode & 0o777), "0o600")
+        if not support.WINDOWS:
+            self.assertEqual(oct(remote.KEY_PATH.stat().st_mode & 0o777), "0o600")
 
 
 
+@support.unix_only
 class MacSandboxTests(unittest.TestCase):
     """A draft agent's install script in macOS's sandbox: checked on a Mac (CI)."""
 

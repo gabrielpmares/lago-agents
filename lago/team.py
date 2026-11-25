@@ -18,6 +18,7 @@ import activity
 import agentdefs
 import attachments
 import config_store
+import desktop
 import hub
 import memory
 import personas
@@ -309,10 +310,10 @@ def _settings(definition, orchestrator=False, connectors_allowed=()):
         if event in ("PreToolUse", "PostToolUse"):
             entry["matcher"] = "*"
         hooks[event] = [entry]
-    allow = ["mcp__lago", f"Read(/{attachments.FOLDER}/**)"] \
+    allow = ["mcp__lago", f"Read(/{desktop.rule_path(attachments.FOLDER)}/**)"] \
         + [f"mcp__{name}" for name in _mcp_servers(definition)] + list(connectors_allowed)
     if (definition or {}).get("knowledge"):  # a specialist reads its notes, outside its folder
-        allow.append(f"Read(/{definition['knowledge']}/**)")
+        allow.append(f"Read(/{desktop.rule_path(definition['knowledge'])}/**)")
     if orchestrator:
         # Lago looks quick facts up himself: a separate researcher costs him two more turns.
         allow += ["WebSearch", "WebFetch"]
@@ -539,11 +540,15 @@ def start(agent_id, fresh=False, initial_text=None, keep_session=False, carry=Tr
     # the command line, his first turn would run before they had.
     command = "claude"
     hold_first = bool(agent.get("orchestrator"))
+    prompt_file = run_dir / "first-prompt.md"
     if initial_text and not hold_first:
-        prompt_file = run_dir / "first-prompt.md"
         prompt_file.write_text(initial_text)
         command += f' "$(cat {shlex.quote(str(prompt_file))})"'
     command += " " + shlex.join(args)
+    if desktop.IS_WINDOWS:
+        (run_dir / "claude-args.json").write_text(json.dumps(["claude", *args]))
+        command = shlex.join([PYTHON, str(APP_DIR / "win_exec.py"), str(run_dir / "claude-args.json"),
+                              *([str(prompt_file)] if initial_text and not hold_first else [])])
 
     # A member's work runs on their own subscription (member_accounts.py); the rest on the active one.
     account = agent["account"] if agent.get("account") in accounts.all_accounts(config) else accounts.active(config)
@@ -560,9 +565,9 @@ def start(agent_id, fresh=False, initial_text=None, keep_session=False, carry=Tr
                     else "unset CLAUDE_CONFIG_DIR")
 
     script = run_dir / "launch.sh"
-    script.write_text(f"""#!/usr/bin/env bash
+    runner.write_script(script, f"""#!/usr/bin/env bash
 # Written by Lago Agents each time {agent_id} starts.
-export LAGO_AGENT_ID={shlex.quote(agent_id)}
+export LAGO_AGENT_ID={shlex.quote(agent_id)} PYTHONUTF8=1
 # Claude Code's "How is Claude doing?" survey would swallow the next message typed in.
 export CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1
 {account_line}
@@ -623,9 +628,9 @@ def _start_codex_session(agent_id, agent, cwd, initial_text, run_dir, fresh):
     if (initial_text or "").strip():
         first.write_text(initial_text)
     script = run_dir / "launch.sh"
-    script.write_text(f"""#!/usr/bin/env bash
+    runner.write_script(script, f"""#!/usr/bin/env bash
 # Written by Lago Agents each time {agent_id} starts (a conversation on Codex).
-export LAGO_AGENT_ID={shlex.quote(agent_id)}
+export LAGO_AGENT_ID={shlex.quote(agent_id)} PYTHONUTF8=1
 {_codex_home_line(agent)}
 {_secrets_line(agent_id)}
 cd {shlex.quote(str(cwd))} || exit 1
@@ -661,10 +666,13 @@ def _start_codex(agent_id, agent, definition, cwd, prompt, initial_text, run_dir
     except (OSError, ValueError):
         servers = {}
     command = codex_runtime.command(agent_id, agent, definition, cwd, run_dir, PYTHON, APP_DIR, state_home, servers)
+    starter = (shlex.quote(str(APP_DIR / "detach.py")) if desktop.IS_WINDOWS else
+               "-c 'import subprocess, sys; subprocess.Popen(sys.argv[1:], start_new_session=True, "
+               "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)'")
     script = run_dir / "launch.sh"
-    script.write_text(f"""#!/usr/bin/env bash
+    runner.write_script(script, f"""#!/usr/bin/env bash
 # Written by Lago Agents each time {agent_id} starts (on Codex).
-export LAGO_AGENT_ID={shlex.quote(agent_id)}
+export LAGO_AGENT_ID={shlex.quote(agent_id)} PYTHONUTF8=1
 {_codex_home_line(agent)}
 {_secrets_line(agent_id)}
 cd {shlex.quote(str(cwd))} || exit 1
@@ -672,7 +680,7 @@ cd {shlex.quote(str(cwd))} || exit 1
 code=$?
 {shlex.quote(PYTHON)} {shlex.quote(str(APP_DIR / 'lago_hook.py'))} --codex-exited "$code"
 # Messages that came while it ran start its next run, once this session has closed.
-{shlex.quote(PYTHON)} -c 'import subprocess, sys; subprocess.Popen(sys.argv[1:], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' sh -c 'sleep 2; exec "$0" "$1" --codex-pump' {shlex.quote(PYTHON)} {shlex.quote(str(APP_DIR / 'lago_hook.py'))}
+{shlex.quote(PYTHON)} {starter} sh -c 'sleep 2; exec "$0" "$1" --codex-pump' {shlex.quote(PYTHON)} {shlex.quote(str(APP_DIR / 'lago_hook.py'))}
 """)
     session_id = f"codex-{uuid.uuid4()}"
     hub.set_state(agent_id, status="working", detail="Working on Codex", session_id=session_id,

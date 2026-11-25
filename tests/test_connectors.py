@@ -257,7 +257,7 @@ class ConnectorTests(unittest.TestCase):
 
     def test_lago_as_an_mcp_server_setup(self):
         found = connectors.assistants()
-        self.assertIn("lago_mcp.py --public", found["snippets"]["Claude Code"])
+        self.assertIn("lago_mcp.py --public", found["snippets"]["Claude Code"].replace("'", ""))
         self.assertEqual(json.loads(found["snippets"]["OpenCode (opencode.json)"])["mcp"]["lago-agents"]["type"], "local")
 
     def test_public_server_inside_an_agent_session_offers_nothing(self):
