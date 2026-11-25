@@ -5,16 +5,19 @@ everything else runs in a worker thread so the window never freezes.
 """
 
 import json
+import logging
 import os
 import re
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import accounts
+import account_sync
 import activity
 import agentdefs
 import agent_drafts
@@ -134,7 +137,8 @@ def _call(work):
             statuscards.CardError, documents.DocumentError, tickets.TicketError,
             pull_requests.PullRequestError, vault.VaultError, company.AccessError,
             changes.ChangesError, toolrules.RuleError, secret_requests.SecretRequestError,
-            connectors.ConnectorError, backlog.BacklogError, notebooklm.NotebookError) as error:
+            connectors.ConnectorError, backlog.BacklogError, notebooklm.NotebookError,
+            account_sync.SyncError) as error:
         raise ApiError(str(error)) from error
     except github.GitHubError as error:
         raise ApiError(f"GitHub: {error}") from error
@@ -878,6 +882,47 @@ class Api:
             raise ApiError(f"No account called {account_id!r}")
         _call(lambda: accounts.clear_token(config, account_id))
         return {"ok": True, "message": "Token removed. The account uses its login again."}
+
+    # --- the Lago account (account_sync.py): the same Lago on every computer
+
+    def lago_account(self, refresh=False):
+        return account_sync.status(refresh)
+
+    def lago_account_start(self, email):
+        sent = _call(lambda: account_sync.start(email))
+        return {"ok": True, **sent, "message": f"A code is on its way to {sent['email']}."}
+
+    def lago_account_verify(self, email, code):
+        signed_in = _call(lambda: account_sync.verify(email, code))
+        threading.Thread(target=self._sync_quietly, name="account-sync", daemon=True).start()
+        return {"ok": True, **signed_in, "message": f"Signed in as {signed_in['email']}. Syncing now."}
+
+    def lago_account_sync(self):
+        _call(account_sync.sync)
+        return {"ok": True, "message": "Synced.", "status": account_sync.status()}
+
+    def lago_account_kinds(self, kinds):
+        account_sync.set_kinds(kinds or {})
+        return {"ok": True, "message": "Saved. It syncs that way from now on."}
+
+    def lago_account_sign_out(self):
+        account_sync.sign_out()
+        return {"ok": True, "message": "Signed out. Everything stays on this computer; it just stops syncing."}
+
+    def lago_account_sign_out_device(self, device_id):
+        _call(lambda: account_sync.sign_out_device(device_id))
+        return {"ok": True, "message": "That computer is signed out. It keeps what it has and stops syncing."}
+
+    def lago_account_delete(self, email):
+        _call(lambda: account_sync.delete_account(email))
+        return {"ok": True, "message": "Account deleted from the server. Every computer keeps its own copy."}
+
+    @staticmethod
+    def _sync_quietly():
+        try:
+            account_sync.sync()
+        except Exception:  # shown on the page as the last error
+            logging.getLogger("lago.api").exception("the first sync failed")
 
     # --- connectors (connectors.py)
 

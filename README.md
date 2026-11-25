@@ -688,6 +688,30 @@ While you watch a terminal on the phone it's narrowed to the phone's width so Cl
 redraws for it; it goes back to the desktop's width when you close it, or 45 seconds after
 the phone stops looking.
 
+## Your Lago on every computer
+
+Sign in to a **Lago account** (the Lago Account page) on each computer you use, Windows,
+Mac or Linux, and they keep the same Lago: settings, Lago's memory of you and your work,
+your agents and your skills. There's no password: you get a 6-digit code by email.
+
+- **What syncs:** settings (without project folders, which differ per computer), Lago's
+  memory, agents, and skills. A skill from GitHub syncs as a link, and each computer installs
+  it from there at the same commit; your own skills sync as text, without pictures. You can
+  switch each of these off.
+- **What never leaves the computer:** conversations, run logs, backups, voice models, Claude
+  logins and secrets.
+- **Clashes:** the newest change wins. On a computer's first sign-in, the account's copy
+  wins, so a fresh install doesn't overwrite your setup with its defaults. Lago's day notes
+  and session list are merged, so two computers writing on the same day keep both.
+- **Space:** 5 MB per account, which a large setup fits well inside (60 agents and 112 skills
+  take 1.4 MB). When the account is full, settings and memory still sync, and new agents
+  and skills wait on the computer that has them.
+- Sign out a lost computer from any other one. Deleting the account clears the server, and
+  every computer keeps its own copy.
+
+The server is `sync-server/` in this repository (see its README). It syncs every 5 minutes
+while you're signed in, and at once with **Sync Now**.
+
 ## Claude accounts
 
 Agents can run on more than one Claude subscription. The **Accounts** page lists them:

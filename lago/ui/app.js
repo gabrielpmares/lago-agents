@@ -2583,6 +2583,135 @@ views.phone = (root, alive) => {
   load();
 };
 
+/* The Lago account (account_sync.py): sign in with an emailed code, and this computer keeps
+   settings, Lago's memory, agents and skills the same as your others (Windows, Mac, Linux). */
+const SYNC_REASONS = { too_large: "Too big to sync (over 256 KB)", full: "Your sync space is full",
+  too_many_agents: "Over the 300 agents an account can sync", too_many_skills: "Over the 200 skills an account can sync",
+  server_full: "The sync server is out of space for now", refused: "Not something that syncs" };
+const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+views.account = (root, alive) => {
+  const body = h("div", {}, skeleton(3));
+  let email = "";
+  let codeSent = false;
+
+  function signInForm(s) {
+    const emailInput = h("input", { id: "la-email", class: "input", type: "email", value: email, placeholder: "you@example.com",
+      autocomplete: "email", spellcheck: "false", oninput: (e) => { email = e.target.value; } });
+    const codeInput = h("input", { id: "la-code", class: "input mono", inputmode: "numeric", maxlength: 7, placeholder: "123456",
+      autocomplete: "one-time-code", spellcheck: "false" });
+    const send = (button) => runAction(button, async () => {
+      const res = await bridge.call("lago_account_start", { email: emailInput.value });
+      email = res.email; codeSent = true; render(s);
+      setTimeout(() => byId("la-code")?.focus(), 50);
+      return res;
+    });
+    return h("section", { class: "account" },
+      h("div", { class: "section-head" }, icon("user-circle-plus"), h("h2", {}, "Sign in")),
+      h("p", { class: "desc" }, "Sign in on each of your computers with the same email, and they keep the same Lago: settings, his memory of you and your work, your agents and skills. No password: we email you a code."),
+      h("form", { onsubmit: (e) => { e.preventDefault(); if (!codeSent) send(e.submitter); else verify(e.submitter); } },
+        h("div", { class: "field" }, h("label", { for: "la-email" }, "Email"), emailInput),
+        codeSent ? h("div", { class: "field" }, h("label", { for: "la-code" }, "Code from the email"), codeInput,
+          h("p", { class: "help" }, `Sent to ${email}. It works for 15 minutes. `,
+            h("button", { type: "button", class: "btn small ghost", onclick: (e) => send(e.currentTarget) }, "Send Another"))) : null,
+        h("div", { class: "dialog-actions", style: "justify-content:flex-start" },
+          h("button", { type: "submit", class: "btn primary" }, icon(codeSent ? "sign-in" : "paper-plane-right"), codeSent ? "Sign In" : "Email Me a Code"))));
+
+    function verify(button) {
+      runAction(button, () => bridge.call("lago_account_verify", { email, code: codeInput.value })).then((ok) => {
+        if (ok) { codeSent = false; setTimeout(load, 1500); }
+      });
+    }
+  }
+
+  function accountView(s) {
+    const a = s.account;
+    const percent = a ? Math.round((100 * a.used) / Math.max(1, a.quota)) : 0;
+    const kinds = { ...s.kinds };
+    return [
+      s.last_error ? h("div", { class: "callout" }, icon("warning"), h("p", {}, s.last_error)) : null,
+      h("section", { class: "account" },
+        h("div", { class: "section-head" }, icon("user-circle"), h("h2", {}, s.email),
+          h("span", { class: "row-sub" }, s.syncing ? "Syncing…" : s.last_sync ? `Synced ${ago(s.last_sync)}` : "Not synced yet"),
+          h("span", { class: "spacer" }),
+          h("button", { class: "btn small primary", onclick: (e) => runAction(e.currentTarget, () => bridge.call("lago_account_sync")).then(load) },
+            icon("arrows-clockwise"), "Sync Now"),
+          h("button", { class: "btn small ghost", onclick: async (e) => {
+            const ok = await confirmDialog({ title: "Sign out of this computer?", body: "Everything stays here; it just stops syncing. Sign in again any time.", confirm: "Sign Out" });
+            if (ok) runAction(e.currentTarget, () => bridge.call("lago_account_sign_out")).then(load);
+          } }, icon("sign-out"), "Sign Out")),
+        a ? h("div", { class: "account-body" },
+          h("div", { class: "limits" },
+            h("div", { class: "limit" },
+              h("div", { class: "limit-head" }, h("span", {}, "Sync space"), h("b", { class: "num" }, `${kb(a.used)} of ${kb(a.quota)}`)),
+              h("div", { class: `meter ${percent >= 90 ? "high" : percent >= 70 ? "mid" : ""}`, role: "meter", "aria-label": "Sync space",
+                "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(percent) }, h("span", { style: `width:${Math.min(100, percent)}%` })),
+              h("span", { class: "row-sub" }, `${a.counts.agent} of ${a.limits.agent} agents · ${a.counts.skill} of ${a.limits.skill} skills`))))
+          : s.account_error ? h("p", { class: "muted" }, s.account_error) : null),
+      h("section", { class: "account" },
+        h("div", { class: "section-head" }, icon("arrows-left-right"), h("h2", {}, "What syncs")),
+        h("div", { class: "app-list", style: "max-height:none" }, Object.keys(s.kind_labels).map((k) =>
+          h("label", { class: "switch-row" }, h("button", { class: "switch", role: "switch", type: "button", "aria-checked": String(kinds[k] !== false),
+            onclick: (e) => {
+              kinds[k] = !(kinds[k] !== false);
+              e.currentTarget.setAttribute("aria-checked", String(kinds[k]));
+              runAction(null, () => bridge.call("lago_account_kinds", { kinds }));
+            } }), s.kind_labels[k]))),
+        h("p", { class: "faint", style: "font-size:12.5px" },
+          "Settings leave out project folders, which differ per computer. Skills from GitHub sync as a link and each computer installs them itself; your own skills sync as text, without pictures. ",
+          "Conversations, run logs, Claude logins and secrets never leave this computer. The newest change wins; on a computer's first sign-in, the account's copy wins.")),
+      s.waiting_count ? h("section", { class: "account" },
+        h("div", { class: "section-head" }, icon("hourglass"), h("h2", {}, `Waiting to sync (${s.waiting_count})`)),
+        h("div", { class: "rows" }, s.waiting.map((w) => h("div", { class: "row" }, h("div", { class: "row-main" },
+          h("span", { class: "row-title mono" }, w.key), h("span", { class: "row-sub" }, SYNC_REASONS[w.reason] || w.reason))))),
+        h("p", { class: "faint", style: "font-size:12.5px" }, "They stay on this computer and go up once there's room.")) : null,
+      s.problems.length ? h("section", { class: "account" },
+        h("div", { class: "section-head" }, icon("warning"), h("h2", {}, "Couldn't install here")),
+        h("div", { class: "rows" }, s.problems.map((p) => h("div", { class: "row" }, h("div", { class: "row-main" },
+          h("span", { class: "row-title mono" }, p.key), h("span", { class: "row-sub" }, `${p.error} · tried ${ago(p.at)}`))))),
+        h("p", { class: "faint", style: "font-size:12.5px" }, "Tried again every few hours.")) : null,
+      a ? h("section", { class: "account" },
+        h("div", { class: "section-head" }, icon("desktop-tower"), h("h2", {}, "Your computers")),
+        h("div", { class: "rows" }, a.devices.map((d) => h("div", { class: "row" },
+          h("div", { class: "row-main" }, h("span", { class: "row-title" }, d.name, d.this ? h("span", { class: "pill working", style: "margin-left:8px" }, "This one") : null),
+            h("span", { class: "row-sub" }, `Last synced ${ago(d.last_seen) || "never"} · signed in ${ago(d.created)}`)),
+          d.this ? null : h("div", { class: "row-actions" }, h("button", { class: "btn small ghost danger", onclick: async (e) => {
+            const ok = await confirmDialog({ title: `Sign out ${d.name}?`, body: "For a computer you lost, sold or wiped. It keeps what it has but stops syncing until someone signs in there again.", confirm: "Sign Out", danger: true });
+            if (ok) runAction(e.currentTarget, () => bridge.call("lago_account_sign_out_device", { device_id: d.id })).then(() => load(true));
+          } }, icon("sign-out"), "Sign Out")))))) : null,
+      a ? h("details", { class: "fold" }, h("summary", {}, "Delete the account"),
+        h("p", { class: "muted" }, "Deletes everything the sync server holds for this account and signs every computer out. Each computer keeps its own copy."),
+        h("button", { class: "btn small danger", onclick: async (e) => {
+          const typed = await promptDialog({ title: "Delete your Lago account?", label: "Type the account's email to confirm", confirm: "Delete",
+            validate: (t) => (t.toLowerCase() === (s.email || "").toLowerCase() ? null : "That isn't the account's email.") });
+          if (typed) runAction(e.currentTarget, () => bridge.call("lago_account_delete", { email: typed })).then(load);
+        } }, icon("trash"), "Delete Account")) : null,
+    ];
+  }
+
+  function render(s) {
+    fill(body, s.signed_in ? accountView(s) : [
+      s.last_error ? h("div", { class: "callout" }, icon("warning"), h("p", {}, s.last_error)) : null,
+      signInForm(s)]);
+  }
+
+  async function load(refresh = false) {
+    try {
+      const s = await bridge.call("lago_account", { refresh: refresh === true });
+      if (!alive()) return;
+      if (!s.signed_in && byId("la-email")) return;  // don't clear what's being typed
+      render(s);
+    } catch (error) {
+      if (alive()) body.replaceChildren(errorBox(error, load));
+    }
+  }
+
+  root.append(pageHead("Lago Account", "The same Lago on every computer you use: Windows, Mac and Linux.", () => load(true)), body);
+  const timer = setInterval(() => { if (document.visibilityState === "visible" && !byId("dialog").open) load(); }, 10000);
+  viewCleanup = () => clearInterval(timer);
+  load(true);
+};
+
 /* The sidebar chip: which account new sessions start on, and its session limit. */
 async function refreshAccountChip() {
   if (!featureOn("budgets")) { byId("account-chip").hidden = true; return; }  // it opens Accounts & Budgets

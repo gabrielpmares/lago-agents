@@ -1,7 +1,7 @@
 """Lago's clockwork: due reminders, recurring jobs and routines, grading agents' test runs,
 carrying on agents' work once a usage limit resets, watchdogs on agents that went wrong,
 Lago's connectors kept in step, the daily database backup, and Lago's daily list of
-agents on GitHub.
+agents on GitHub, and keeping a signed-in Lago account in sync.
 
 It runs in one process at a time. The lago-agents-scheduler user service runs it when
 you're logged in, app open or not (install.sh sets it up); the app runs it too, but only
@@ -14,6 +14,7 @@ import logging
 import threading
 import time
 
+import account_sync
 import activity
 import backups
 import connectors
@@ -34,6 +35,7 @@ RETRY_SECONDS = 60
 RESUME_CHECK_SECONDS = 30
 HOUSEKEEPING_SECONDS = 3600
 CONNECTOR_CHECK_SECONDS = 60
+ACCOUNT_SYNC_CHECK_SECONDS = 60
 log = logging.getLogger("lago.background")
 _started = False
 
@@ -107,6 +109,16 @@ def _github_list():
         time.sleep(HOUSEKEEPING_SECONDS)
 
 
+def _account_sync():
+    """Signed in to a Lago account: the same Lago on every computer (account_sync.py)."""
+    while True:
+        try:
+            account_sync.sync_if_due()
+        except Exception:  # offline, or the server refused: shown on the Lago Account page
+            log.info("account sync didn't finish", exc_info=True)
+        time.sleep(ACCOUNT_SYNC_CHECK_SECONDS)
+
+
 def start_loops():
     """Run the loops here once no other process does (checked every RETRY_SECONDS)."""
     global _started
@@ -129,6 +141,7 @@ def start_loops():
                 threading.Thread(target=_status_cards, name="status-cards", daemon=True).start()
                 threading.Thread(target=_connectors, name="connectors", daemon=True).start()
                 threading.Thread(target=_github_list, name="github-list", daemon=True).start()
+                threading.Thread(target=_account_sync, name="account-sync", daemon=True).start()
                 globals()["_held"] = lock  # released when the process exits
                 return
             time.sleep(RETRY_SECONDS)
