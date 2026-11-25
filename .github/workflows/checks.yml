@@ -173,3 +173,17 @@ jobs:
           curl -sf -b /tmp/jar -X POST -H "X-Lago-Web: 1" -H "Content-Type: application/json" \
             -d '{"method":"init","params":{}}' "${URL%%/\?*}/v1/call" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['ok'] and d['data']['page_terminal'], d; print('init answered')"
           kill %1
+
+  sync-server:
+    name: Sync server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tests
+        working-directory: sync-server
+        run: |
+          python -m pip install --quiet -r requirements.txt httpx
+          python -m unittest discover -s tests -v
