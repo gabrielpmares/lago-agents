@@ -21,6 +21,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
@@ -31,7 +34,11 @@ import com.lagoagents.mobile.R
 /** What the face is doing, as on the desktop (the orb's data-state in styles.css). */
 enum class Mood { Idle, Listening, Thinking, Speaking, Ringing, Asleep }
 
-/** A persona's face in layers (persona-faces.py makes them from the desktop's drawings). */
+/**
+ * A persona's face in layers (persona-faces.py makes them from the desktop's drawings). Lago's
+ * is a pixel sprite instead: whole frames with his eyes shut and his mouth open, swapped in,
+ * and drawn without smoothing.
+ */
 private class Face(
     @DrawableRes val face: Int,
     @DrawableRes val eyes: Int? = null, val eyesY: Float = 0.5f,
@@ -39,20 +46,17 @@ private class Face(
     @DrawableRes val mouth: Int? = null, val mouthY: Float = 0.5f,
     @DrawableRes val bulb: Int? = null,
     @DrawableRes val glow: Int? = null,
+    @DrawableRes val shut: Int? = null,
+    @DrawableRes val talk: Int? = null,
+    val pixel: Boolean = false,
 )
 
 private val FACES = mapOf(
-    "lago" to Face(R.drawable.persona_lago_face, R.drawable.persona_lago_eyes, 22.6f / 48,
-        R.drawable.persona_lago_smile, R.drawable.persona_lago_mouth, 32.4f / 48),
-    "chip" to Face(R.drawable.persona_chip_face, R.drawable.persona_chip_eyes, 19.4f / 48,
-        R.drawable.persona_chip_smile, R.drawable.persona_chip_mouth, 25.1f / 48, bulb = R.drawable.persona_chip_bulb),
-    "atlas" to Face(R.drawable.persona_atlas_face, bulb = R.drawable.persona_atlas_bulb, glow = R.drawable.persona_atlas_glow),
-    // Marina, Ada and Iris: the otter, Chip and Atlas in their own colours.
-    "marina" to Face(R.drawable.persona_marina_face, R.drawable.persona_marina_eyes, 22.6f / 48,
-        R.drawable.persona_marina_smile, R.drawable.persona_marina_mouth, 32.4f / 48),
-    "ada" to Face(R.drawable.persona_ada_face, R.drawable.persona_ada_eyes, 19.4f / 48,
-        R.drawable.persona_ada_smile, R.drawable.persona_ada_mouth, 25.1f / 48, bulb = R.drawable.persona_ada_bulb),
-    "iris" to Face(R.drawable.persona_iris_face, bulb = R.drawable.persona_iris_bulb, glow = R.drawable.persona_iris_glow),
+    "lago" to Face(R.drawable.persona_lago_face, shut = R.drawable.persona_lago_shut,
+        talk = R.drawable.persona_lago_talk, pixel = true),
+    "chip" to Face(R.drawable.persona_chip_face, shut = R.drawable.persona_chip_shut, talk = R.drawable.persona_chip_talk,
+        bulb = R.drawable.persona_chip_bulb, pixel = true),
+    "atlas" to Face(R.drawable.persona_atlas_face, glow = R.drawable.persona_atlas_glow, pixel = true),
 )
 
 /** His face at rest as a picture, for notifications (a caller's photo). */
@@ -63,8 +67,9 @@ fun personaBitmap(context: android.content.Context, persona: String, px: Int = 1
     val disc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF16241F.toInt() }
     canvas.drawCircle(px / 2f, px / 2f, px / 2f, disc)  // round, like a caller's photo
     val inset = px / 9
-    for (layer in listOfNotNull(face.face, face.eyes, face.smile, face.bulb)) {
+    for (layer in listOfNotNull(face.face, face.eyes, face.smile, face.bulb.takeUnless { face.pixel })) {
         androidx.core.content.ContextCompat.getDrawable(context, layer)?.apply {
+            (this as? android.graphics.drawable.BitmapDrawable)?.paint?.isFilterBitmap = false  // crisp pixels
             setBounds(inset, inset, px - inset, px - inset)
             draw(canvas)
         }
@@ -113,7 +118,10 @@ fun PersonaFace(persona: String, mood: Mood, size: Dp, modifier: Modifier = Modi
         transformOrigin = TransformOrigin(0.5f, 40f / 48)
         alpha = if (asleep) 0.7f else 1f
     }) {
-        Layer(face.face, filter)
+        val pixels = if (face.pixel) FilterQuality.None else FilterQuality.Low
+        Layer(face.face, filter, pixels = pixels)
+        face.shut?.let { if (asleep || blink < 0.5f) Layer(it, filter, pixels = pixels) }
+        face.talk?.let { if (speaking && talk > 0.6f) Layer(it, filter, pixels = pixels) }
         face.eyes?.let { eyes ->
             if (!asleep) Layer(eyes, filter, Modifier.graphicsLayer {
                 scaleY = blink
@@ -129,22 +137,33 @@ fun PersonaFace(persona: String, mood: Mood, size: Dp, modifier: Modifier = Modi
                 transformOrigin = TransformOrigin(0.5f, face.mouthY)
             })
         }
-        face.bulb?.let { Layer(it, filter, Modifier.graphicsLayer { alpha = if (mood == Mood.Thinking) pulse else 1f }) }
+        face.bulb?.let {
+            // A drawn bulb is always there and blinks while he thinks; a sprite's lit bulb is a
+            // whole frame, shown only then.
+            if (!face.pixel) Layer(it, filter, Modifier.graphicsLayer { alpha = if (mood == Mood.Thinking) pulse else 1f })
+            else if (mood == Mood.Thinking) Layer(it, filter, Modifier.graphicsLayer { alpha = pulse }, pixels)
+        }
         face.glow?.let { glow ->
             val shown = when (mood) { Mood.Speaking -> glowing; Mood.Thinking -> pulse * 0.5f; else -> 0f }
             if (shown > 0f) Layer(glow, filter, Modifier.graphicsLayer {
                 alpha = shown
-                val scale = if (speaking) 0.85f + 0.15f * glowing else 1f
+                val scale = if (speaking && !face.pixel) 0.85f + 0.15f * glowing else 1f  // a sprite frame keeps its pixels
                 scaleX = scale; scaleY = scale
                 transformOrigin = TransformOrigin(0.5f, 25f / 48)
-            })
+            }, pixels)
         }
     }
 }
 
 @Composable
-private fun Layer(@DrawableRes id: Int, filter: ColorFilter?, modifier: Modifier = Modifier) {
-    Image(painterResource(id), contentDescription = null, colorFilter = filter, modifier = modifier.fillMaxSize())
+private fun Layer(@DrawableRes id: Int, filter: ColorFilter?, modifier: Modifier = Modifier,
+                  pixels: FilterQuality = FilterQuality.Low) {
+    if (pixels == FilterQuality.None) {  // a pixel sprite: scaled up without smoothing
+        Image(ImageBitmap.imageResource(id), contentDescription = null, colorFilter = filter,
+            filterQuality = pixels, modifier = modifier.fillMaxSize())
+    } else {
+        Image(painterResource(id), contentDescription = null, colorFilter = filter, modifier = modifier.fillMaxSize())
+    }
 }
 
 /** The three side by side, as on the welcome screen. */

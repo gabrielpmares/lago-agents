@@ -80,8 +80,16 @@ def fail_over(agent_id):
     with open(hub.STATE_DIR / "failover.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # agents hitting the limit together switch once
         account = hub.get_state(agent_id).get("account") or accounts.MAIN
-        report = accounts.usage(account, refresh=True)
-        if accounts.worst(report) < accounts.EXHAUSTED:
+        try:
+            report = accounts.usage(account, refresh=True)
+        except Exception as error:
+            report = {"limits": [], "error": str(error)}
+        if report.get("error"):
+            # Its limits can't be read now (a token-only account: /usage shows just the cost),
+            # so the last reading may be days old. Trust the limit error and move on.
+            report = {**report, "limits": [{"window": "session", "scope": "", "percent": 100,
+                                             "resets": ""}]}
+        elif accounts.worst(report) < accounts.EXHAUSTED:
             return
         config = config_store.load()
         target = accounts.out_of_usage(config, account, report)
@@ -125,6 +133,11 @@ def on_event(agent_id, event):
         if task_ids:
             fields["current_task"] = task_ids[-1]
         hub.set_state(agent_id, **fields)
+        waited = hub.take_later(agent_id)
+        if waited:
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": later_note(waited)}}))
     elif name == "PreToolUse":
         tool = event.get("tool_name", "")
         focused = config_store.focus() if agent_id == config_store.ORCHESTRATOR_ID else None
@@ -337,6 +350,19 @@ def on_stop(agent_id, event):
     hub.set_state(agent_id, status="idle", detail="", current_task=None)
     if hub.has_inbox(agent_id):
         pump_later()
+
+
+LATER_SHOWN = 12  # the latest news that waited; older ones are only counted
+
+
+def later_note(texts):
+    """The news that waited for this message (notify.LATER_KINDS), latest last."""
+    shown = texts[-LATER_SHOWN:]
+    head = ("News from work sessions since your last turn (already spoken and shown in the app; "
+            "don't relay it unless it matters to what you're asked now)")
+    if len(texts) > len(shown):
+        head += f", the latest {len(shown)} of {len(texts)}"
+    return head + ":\n\n" + "\n\n---\n\n".join(shown)
 
 
 def log_error(text):

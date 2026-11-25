@@ -18,6 +18,7 @@ import activity
 import agentdefs
 import attachments
 import config_store
+import crew
 import hub
 import memory
 import personas
@@ -203,6 +204,7 @@ def _conductor_prompt(config, agent_id, definition):
         lines += ORCHESTRATED_RULES
     if agent.get("unrestricted"):
         lines += UNRESTRICTED_RULES
+    lines += ["", crew.prompt_section(config, agent_id)]
     prompt = "\n".join(lines)
     if definition and definition["body"]:
         prompt = definition["body"] + "\n\n" + prompt
@@ -289,6 +291,9 @@ def _system_prompt(config, agent_id, definition):
             "- Give each task everything the report needs: goal, inputs (file paths), expected "
             "output and where to write it. Reports don't see your conversation.",
         ]
+    character = crew.prompt_section(config, agent_id)
+    if character:
+        lines += ["", character]
     if definition and definition.get("knowledge"):
         lines += ["", "## Your knowledge base",
                   f"Your notes are in {definition['knowledge']}: start with its index.md."]
@@ -756,6 +761,12 @@ def has_unfinished_work(agent_id):
     conversation; any other agent only while one of its tasks is still open."""
     if agent_id == config_store.ORCHESTRATOR_ID:
         return True
+    # A work session's lead holds no tasks of its own: its work is the open session.
+    workspace_id = (config_store.load()["agents"].get(agent_id) or {}).get("workspace")
+    if workspace_id and agent_id == config_store.conductor_id(workspace_id):
+        workspace = hub.get_workspace(workspace_id)
+        if workspace and workspace.get("status") == "open":
+            return True
     return any(t["status"] != "blocked" for t in hub.open_tasks_for(agent_id))
 
 

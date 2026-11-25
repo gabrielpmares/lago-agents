@@ -26,6 +26,7 @@ import calls
 import codex_runtime
 import company
 import config_store
+import crew
 import dashboard
 import decisions
 import desktop
@@ -90,6 +91,9 @@ AGENT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
 STARTUP_GRACE_SECONDS = 5
 ACTIVITY_LIMIT = 200
 WELCOME_AGAIN_SECONDS = 600  # reopening the app within this doesn't greet you again
+# Lago's status turn when you open the app (what finished, what needs you) re-reads his whole
+# conversation, so it comes once in this long; the greeting aloud still comes each time.
+STATUS_AGAIN_SECONDS = 3 * 3600
 
 
 class ApiError(Exception):
@@ -457,6 +461,7 @@ class Api:
         return {"config": config, "definitions": self.definitions(), "theme": self._theme(),
                 "appearance": config.get("appearance", "auto"),
                 "persona": personas.current(config), "personas": personas.listing(),
+                "crew": crew.listing(), "characters": crew.characters(config),
                 "features": features.state(config), "feature_list": features.listing(config),
                 "catalog": self.catalog(), "onboarding": onboarding.needed(config),
                 "provider": codex_runtime.provider(config)}
@@ -581,7 +586,7 @@ class Api:
         config = config_store.without_swarm(config)
         config["projects"], config["swarm"] = current["projects"], current["swarm"]
         for key in ("voice", "orchestrator", "accounts", "active_account", "accounts_auto_switch", "connectors",
-                    "appearance"):
+                    "appearance", "characters"):
             if key in current:
                 config[key] = current[key]
             else:
@@ -920,6 +925,7 @@ class Api:
         cards = {c["id"]: c for c in evals.ranking()}
         for agent in agents:
             agent["eval"] = cards.get(agent["id"])
+            agent["character"] = crew.of_catalog(config, agent["id"], agent.get("domain", ""))
         templates = [{k: v for k, v in t.items() if k != "body"}
                      for t in agentdefs.pipeline_templates().values()]
         return {"agents": agents, "templates": templates,
@@ -1562,7 +1568,8 @@ class Api:
         settings = {**voice.settings(config), "voice": chosen["voice"], "effect": chosen["effect"], "chime": False,
                     "persona": persona}
         voice.hush()  # you asked to hear him now: not after what's being said, or the last preview
-        if not voice.say(personas.intro(persona, config.get("user_name") or "", languages.chosen(settings)),
+        if not voice.say(personas.intro(persona, config.get("user_name") or "", languages.chosen(settings),
+                                         languages.woman(settings["voice"])),
                          settings, "progress"):
             raise ApiError("Couldn't play his voice: check that the offline voices are installed.")
         return {"ok": True}
@@ -1590,7 +1597,7 @@ class Api:
         except (OSError, ValueError):
             recent = False
         greet = not first and settings["greet"] and not recent
-        if greet and settings["enabled"] and not voice.quiet_now(settings):
+        if greet and settings["enabled"] and settings["talk"] and not voice.quiet_now(settings):
             # Said first: writing down the last conversation can take seconds (Haiku).
             voice.say(voice.greeting(config), settings)
         _write_down_last_conversation()
@@ -1613,6 +1620,13 @@ class Api:
         if not greet:
             return {"ok": True}
         stamp.write_text(str(time.time()))
+        status_stamp = config_store.STATE_DIR / "last-status"
+        try:
+            if time.time() - float(status_stamp.read_text()) < STATUS_AGAIN_SECONDS:
+                return {"ok": True}  # he gave it lately: the bell and the overview have the rest
+        except (OSError, ValueError):
+            pass
+        status_stamp.write_text(str(time.time()))
         import lago_mcp  # the same lines his work_sessions tool gives, saving him that call
         name = config.get("user_name") or "The human"
         _call(lambda: notify.tell_orchestrator(
@@ -1748,6 +1762,25 @@ class Api:
             raise ApiError("Couldn't open it")
         return {"ok": True}
 
+    def set_character(self, agent_id, character=None):
+        """Give an agent another face and temperament from the crew (crew.py); none: its default."""
+        try:
+            chosen = crew.choose(agent_id, character or None)
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+        return {"ok": True, "character": chosen, "characters": crew.characters(config_store.load()),
+                "message": f"{crew.CAST[chosen]['name']} from now on. A running agent takes on the "
+                           "temperament from its next start."}
+
+    def set_catalog_character(self, catalog_id, character=None):
+        """The crew character every run of a catalog agent gets (crew.py); none: its default."""
+        try:
+            chosen = crew.choose_for_catalog(catalog_id, character or None)
+        except ValueError as error:
+            raise ApiError(str(error)) from error
+        return {"ok": True, "character": chosen, "characters": crew.characters(config_store.load()),
+                "message": f"{crew.CAST[chosen]['name']} from now on, for every run of it."}
+
     def set_talk(self, on):
         """Lago saying the Orchestrator's replies aloud: on or off (off also hushes him)."""
         config = config_store.without_swarm(config_store.load())
@@ -1846,11 +1879,17 @@ class Api:
             except listen.ListenError as error:
                 raise ApiError(str(error)) from error
         spoke = languages.chosen(config.get("voice"))
+        was_woman = personas.woman_voice(config)
         config["voice"] = clean
         config_store.save(config)
-        if clean["language"] != spoke and runner.is_running(config_store.ORCHESTRATOR_ID):
+        running = runner.is_running(config_store.ORCHESTRATOR_ID)
+        if clean["language"] != spoke and running:
             notify.tell_orchestrator(f"[Lago] Language: the human changed it in your settings. "
                                      f"{languages.note(clean['language'])}", start=False)
+        if personas.woman_voice(config) != was_woman and running:
+            notify.tell_orchestrator("[Lago] Voice: the human changed it in your settings. "
+                                     + (personas.WOMAN if personas.woman_voice(config) else personas.MAN),
+                                     start=False)
         return {"ok": True, "message": "Saved."}
 
     def save_calls(self, settings):
@@ -2038,6 +2077,7 @@ class Api:
                 "pipelines_waiting": waiting, "reports_unseen": unseen,
                 "lago_speaking": voice.playing(), "lago_voice_queued": voice.speaking(),
                 "account_alert": alert, "persona": personas.current(config),
+                "characters": crew.characters(config),
                 "notifications": notifications.route(notifications.build(config, agents, alert, now),
                                                      readstate.viewer(), company.handlers(config)),
                 "open_sessions": notifications.open_sessions(agents)}

@@ -442,7 +442,8 @@ MIGRATIONS = (("swarm_agents", "workspace", "INTEGER"), ("pipelines", "workspace
               ("agent_proposals", "gate", "TEXT NOT NULL DEFAULT ''"),
               ("agent_proposals", "attempts", "INTEGER NOT NULL DEFAULT 0"),
               ("test_runs", "variant", "TEXT"),  # a proposal's prompt file it tests
-              ("workspaces", "quiet", "INTEGER NOT NULL DEFAULT 0"),  # speaks and rings only for what needs you
+              ("workspaces", "quiet", "INTEGER NOT NULL DEFAULT 0"),
+              ("inbox", "later", "INTEGER NOT NULL DEFAULT 0"),  # rides along with the next prompt  # speaks and rings only for what needs you
               ("workspaces", "held_at", "REAL"),  # on hold since (holds.py)
               ("events", "form", "TEXT"),  # a question's choices (questions.py), JSON
               ("events", "answer", "TEXT"),  # and how it was answered, JSON
@@ -606,10 +607,12 @@ def tasks_involving(agent_id, limit=100):
 
 # ---------------------------------------------------------------- inbox
 
-def queue_text(to_agent, text, task_id=None):
+def queue_text(to_agent, text, task_id=None, later=False):
+    """`later`: news that isn't worth a turn of its own. It doesn't wake the agent; it goes
+    along with whatever it is next given (take_later, from its prompt hook)."""
     with connect() as conn:
-        conn.execute("INSERT INTO inbox (to_agent, text, task_id, created_at) VALUES (?, ?, ?, ?)",
-                     (to_agent, text, task_id, time.time()))
+        conn.execute("INSERT INTO inbox (to_agent, text, task_id, created_at, later) VALUES (?, ?, ?, ?, ?)",
+                     (to_agent, text, task_id, time.time(), int(bool(later))))
 
 
 def take_inbox(agent_id):
@@ -617,17 +620,29 @@ def take_inbox(agent_id):
     with connect() as conn:
         rows = conn.execute(
             "SELECT inbox.id, inbox.text FROM inbox LEFT JOIN tasks ON tasks.id = inbox.task_id "
-            "WHERE inbox.to_agent = ? AND inbox.delivered = 0 "
+            "WHERE inbox.to_agent = ? AND inbox.delivered = 0 AND inbox.later = 0 "
             "AND (inbox.task_id IS NULL OR tasks.result_seen = 0) ORDER BY inbox.id",
             (agent_id,)).fetchall()
-        conn.execute("UPDATE inbox SET delivered = 1 WHERE to_agent = ? AND delivered = 0",
+        conn.execute("UPDATE inbox SET delivered = 1 WHERE to_agent = ? AND delivered = 0 AND later = 0",
                      (agent_id,))
+    return [row["text"] for row in rows]
+
+
+def take_later(agent_id):
+    """The news that waited for the agent's next prompt (queue_text later=True), oldest first,
+    marked delivered."""
+    with connect() as conn:
+        rows = conn.execute("SELECT id, text FROM inbox WHERE to_agent = ? AND delivered = 0 "
+                            "AND later = 1 ORDER BY id", (agent_id,)).fetchall()
+        if rows:
+            conn.execute(f"UPDATE inbox SET delivered = 1 WHERE id IN ({','.join('?' * len(rows))})",
+                         [row["id"] for row in rows])
     return [row["text"] for row in rows]
 
 
 def has_inbox(agent_id):
     with connect() as conn:
-        return conn.execute("SELECT 1 FROM inbox WHERE to_agent = ? AND delivered = 0 LIMIT 1",
+        return conn.execute("SELECT 1 FROM inbox WHERE to_agent = ? AND delivered = 0 AND later = 0 LIMIT 1",
                             (agent_id,)).fetchone() is not None
 
 

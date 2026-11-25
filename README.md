@@ -354,8 +354,8 @@ the right. His terminal shows on request (the terminal button).
   `--strict-mcp-config`: only his own tools, not your claude.ai connectors, whose tool lists
   once made his context about 165k tokens per turn.
 - **Memory** (`memory.py`). Lago doesn't carry one conversation forever: each day (from 4am),
-  or once his context passes 200k tokens, he starts a fresh one. (His instructions and tools
-  alone are about 30k, so a lower limit restarts him after every message.) Before he does,
+  or once his context passes 100k tokens, he starts a fresh one (every call re-reads all of
+  it, so a smaller one is cheaper; his instructions and tools alone are about 30k). Before he does,
   Sonnet (`claude -p`, no tools; `orchestrator.memory_model` picks another) writes the old
   one down:
   - `memory/days/YYYY-MM-DD.md`: what you asked and why, decisions, sessions opened or
@@ -423,8 +423,7 @@ the right. His terminal shows on request (the terminal button).
   hear the phrase too) and it goes to Lago as a spoken message. All on this computer: nothing
   is sent anywhere or saved, and it ignores the mic while Lago speaks or push-to-talk records.
   About 0.5% of a CPU core while listening. Each persona also answers to their own name ("Hey
-  Chip", "Hey Atlas", and the women, "Hey Marina", "Hey Ada", "Hey Iris": the otter, Chip and
-  Atlas in their own colours, with women's voices): calling another one switches Lago to them
+  Chip", "Hey Atlas"): calling another one switches Lago to them
   (same memory and work) and they answer; switch that off in Settings to answer only your own phrase. `lago/listen.py --test`
   prints what it hears, and `journalctl --user -u lago-agents-listen -f` shows what woke it.
 - **Permission prompts go to Lago first.** When an agent in a session Lago opened (or a
@@ -477,6 +476,9 @@ the right. His terminal shows on request (the terminal button).
   effect, and writes his replies in it too (`languages.py`, his `speak_language` tool):
   Portuguese (Portugal or Brazil), Spanish, French, Italian, Hindi, Japanese or Chinese, with
   no extra download. "Talk in English" switches back.
+  **A woman's voice.** Any persona can speak in one: pick Isabella (or Dora in Portuguese) in
+  **Voice**, with any effect. Where the language marks it he then speaks of himself as a
+  woman ("obrigada"); the face and name stay his.
 
 ## The swarm catalog
 
@@ -491,6 +493,14 @@ the right. His terminal shows on request (the terminal button).
   are on for every agent. Both are listed in the Swarm page.
 - **Templates.** `catalog/pipelines/*.md` are proven pipeline shapes the Conductor starts
   from.
+- **The crew.** Every agent is one of a cast of AIs with a pixel face and a temperament of
+  its own (`crew.py`, sprites in `ui/crew/`, made with PixelLab): Lago hosts, Vector leads
+  tasks and teams, Grid plans, Kernel builds, Lint reviews, Probe tests, Query researches,
+  Glyph writes, Patch runs errands and Index is every specialist. Each agent gets the one
+  for its work; give it another in its **Setup** tab (every run of a swarm agent, and every
+  task's lead, share one choice). The temperament is one short section of the agent's
+  instructions: it sets the tone of its messages, never what it does. The app icon and
+  logo are Lago's sprite too (`android/app-icons.py` redraws them all).
 - **Specialists** (Agents, Specialists tab). Agents that work and teach like a professional
   in one role. You narrow a field down to a job, for example IT & Software › Backend ›
   .NET Backend Engineer › .NET cloud engineer on Azure. Lago maps what the role really

@@ -23,6 +23,10 @@ KINDS = ("solved", "done", "failed", "question", "gate", "approval", "blocked", 
 # The same kind of news from the same session isn't spoken twice within this window
 # (say, finish_pipeline and the Conductor's own "done" report).
 REPEAT_SECONDS = 90
+# News Lago doesn't need a turn for (a lead finished its turn and waits, a progress update):
+# it's spoken and shown in the app as ever, and reaches him with his next message, so his
+# whole conversation isn't re-read for each one. The rest wakes him at once.
+LATER_KINDS = ("waiting", "update")
 TEXT_LIMIT = 4000
 
 
@@ -60,13 +64,23 @@ def report(workspace_id, kind, text, form=None):
                     f"pass it to the human):\n{questions.form_text(form)}")
         tell_orchestrator(f"[Lago] Report from work session #{workspace['id']} ({place}, "
                           f"\"{workspace['title']}\"): {kind}\n\n{text or '(no details)'}",
-                          start=False)
+                          start=False, later=_later(kind, text, form))
     return event_id
 
 
-def tell_orchestrator(text, start=True):
+def _later(kind, text, form):
+    """Whether this report can wait for Lago's next message (LATER_KINDS): not when it has a
+    form, nor a lead that stopped on a question (its last message asks something)."""
+    return kind in LATER_KINDS and not form and not (kind == "waiting" and "?" in (text or ""))
+
+
+def tell_orchestrator(text, start=True, later=False):
     """Type `text` into the Orchestrator once it's at its prompt. With `start`, a stopped
-    Orchestrator starts with it; otherwise it waits in the inbox until it next runs."""
+    Orchestrator starts with it; otherwise it waits in the inbox until it next runs. With
+    `later`, it waits for his next message instead and goes along with it."""
+    if later:
+        hub.queue_text(ORCHESTRATOR, text, later=True)
+        return
     hub.queue_text(ORCHESTRATOR, text)
     if _fresh_conversation_due():
         memory.rotate_later()  # writes down the old conversation, then delivers this

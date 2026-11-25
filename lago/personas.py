@@ -1,9 +1,13 @@
-"""Who your assistant is to you: Lago the otter, Chip the retro computer or Atlas the diving
-robot, or Marina, Ada and Iris, the same three in their own colours with women's voices. Each
-persona is the same assistant, with the same memory, conversation and work; only the name,
-face (ui/app.js PERSONA_FACES and PERSONA_RECOLOURS), voice and manner change. You pick one in the welcome
-wizard and can switch on his page, or call him by name ("Hey Chip", listen.py). The choice
-lives in config.json under "orchestrator".
+"""Who your assistant is to you: Lago (the crew's host, an AI in a white helmet with a visor;
+crew.py), Chip the nerdy computer or Atlas the steel helmet. Each persona is the same
+assistant, with the same memory, conversation and work; only the name, face (pixel sprites,
+ui/app.js PERSONA_FACES), voice and manner change. You pick one in the welcome wizard and can
+switch on his page, or call him by name ("Hey Chip", listen.py). The choice lives in
+config.json under "orchestrator".
+
+Any of them can speak in a woman's voice: pick one in Voice (Isabella, Dora...). Where a
+language marks it, he then speaks of himself as a woman ("obrigada"): the voice decides that,
+not the persona.
 """
 
 import features
@@ -11,8 +15,8 @@ import languages
 
 PERSONAS = {
     "lago": {
-        "name": "Lago", "figure": "Otter",
-        "about": "The original. Cheerful and quick, and always the first to get the crew moving.",
+        "name": "Lago", "figure": "AI host",
+        "about": "The original. Cheerful and quick, the host of the crew, and always the first to get it moving.",
         "manner": "You're cheerful and quick, warm without gushing.",
         "voice": "kokoro:am_santa", "effect": "small-creature",
         "intro": "Hi{user}, I'm Lago! Tell me what you need, and I'll get the crew on it.",
@@ -35,32 +39,9 @@ PERSONAS = {
         "abroad": {"pt-pt": "piper:pt_BR-cadu-medium", "pt-br": "piper:pt_BR-cadu-medium"},
         "intro": "{user_lead}I am Atlas. I have checked the deep systems. Nothing is broken. I will keep watch.",
     },
-    "marina": {
-        "name": "Marina", "figure": "Otter", "woman": True,
-        "about": "Lago's sister. Warm and calm, she keeps the crew moving without any fuss.",
-        "manner": "You're warm and calm: kind, clear and unhurried, never gushing.",
-        "voice": "kokoro:bf_isabella", "effect": "small-creature",
-        "intro": "Hi{user}, I'm Marina! Tell me what you need, and I'll get the crew on it.",
-    },
-    "ada": {
-        "name": "Ada", "figure": "Retro computer", "woman": True,
-        "about": "Sharp and tidy, named after Ada Lovelace. A clean result makes her day.",
-        "manner": "You're sharp and tidy: you like a clean result and precise numbers, and you "
-                  "say what's done and what's next in as few words as it takes.",
-        "voice": "kokoro:bf_isabella", "effect": "ai-assistant",
-        "intro": "Hi{user}! I'm Ada. Every test passed, and the next task is lined up. Shall I start it?",
-    },
-    "iris": {
-        "name": "Iris", "figure": "Diving robot", "woman": True,
-        "about": "Calm and watchful. Her window glows when she speaks.",
-        "manner": "You're calm and watchful: plain words, short sentences, no jokes and no "
-                  "exclamation marks. You report facts and risks steadily.",
-        "voice": "kokoro:bf_isabella", "effect": "hologram",
-        "intro": "{user_lead}I am Iris. I have looked over everything. All is calm. I will keep watch.",
-    },
 }
 DEFAULT = "lago"
-# For the women: where a language marks it, they speak of themselves as women.
+# A woman's voice: where a language marks it, he speaks of himself as a woman.
 WOMAN = ("You're a woman: where a language marks it, speak of yourself as one (\"I'm sure\" is "
          "\"estou certa\", \"obrigada\" in Portuguese).")
 MAN = "You're a man: where a language marks it, speak of yourself as one (\"obrigado\")."
@@ -71,6 +52,11 @@ def current(config):
         return DEFAULT
     chosen = (config.get("orchestrator") or {}).get("persona")
     return chosen if chosen in PERSONAS else DEFAULT
+
+
+def woman_voice(config):
+    """Whether he speaks in a woman's voice (any persona can: Voice in his settings)."""
+    return languages.woman((config.get("voice") or {}).get("voice") or "")
 
 
 def voice_abroad(persona_id, language):
@@ -89,12 +75,13 @@ def listing():
             for pid, p in PERSONAS.items()]
 
 
-def intro(persona_id, user_name="", language=languages.ENGLISH):
-    """What the persona says when you try him out, in the language his voice speaks."""
+def intro(persona_id, user_name="", language=languages.ENGLISH, woman=False):
+    """What the persona says when you try him out, in the language his voice speaks (`woman`:
+    in a woman's voice, so the feminine words where the language marks them)."""
     user = (user_name or "").strip()
     if language:
-        return languages.text(language, "intro", user=f" {user}" if user else "",
-                              name=PERSONAS[persona_id]["name"], woman=PERSONAS[persona_id].get("woman"))
+        return languages.text(language, "intro", woman, user=f" {user}" if user else "",
+                              name=PERSONAS[persona_id]["name"])
     return PERSONAS[persona_id]["intro"].format(user=f" {user}" if user else "",
                                                 user_lead=f"{user}. " if user else "")
 
@@ -109,7 +96,7 @@ def prompt_section(config):
             f"that's the app's name for its assistant. {p['manner']} You're the same assistant "
             "as always, with the same notes, memory and work: earlier conversations under "
             "another name were you too. \"[Lago] ...\" messages still come from the app."
-            + (f" {WOMAN}" if p.get("woman") else "") + (f"\n\n{spoken}" if spoken else ""))
+            + (f" {WOMAN}" if woman_voice(config) else "") + (f"\n\n{spoken}" if spoken else ""))
 
 
 def switch_note(persona_id):
@@ -118,7 +105,7 @@ def switch_note(persona_id):
     return (f"[Lago] Persona: the human switched you to {p['name']} ({p['figure'].lower()}). From "
             f"now on, introduce yourself as {p['name']} and answer to that name. {p['manner']} "
             "You're the same assistant, with the same memory and work; only your name, face and "
-            f"voice changed. {WOMAN if p.get('woman') else MAN} Acknowledge it in one short line, "
+            f"voice changed. {MAN} Acknowledge it in one short line, "
             "in character.")
 
 
@@ -156,5 +143,5 @@ def called_note(persona_id):
     p = PERSONAS[persona_id]
     return (f"[Lago] Persona: the human called you by name, so from now on you're {p['name']} "
             f"({p['figure'].lower()}): introduce yourself as {p['name']} and answer to that name. "
-            f"{p['manner']} {WOMAN if p.get('woman') else MAN} Same assistant, memory and work. "
+            f"{p['manner']} {MAN} Same assistant, memory and work. "
             f"Answer their message below as {p['name']}.")

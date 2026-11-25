@@ -41,7 +41,7 @@ import org.json.JSONObject
 data class CallUi(
     val id: String? = null,
     val persona: String = "Lago",
-    /** "lago", "chip", "marina"... (personas.py): whose face the call screen shows. */
+    /** "lago", "chip" or "atlas" (personas.py): whose face the call screen shows. */
     val personaId: String = "lago",
     /** The language to listen in, a BCP 47 tag ("pt-PT"), or "" for the phone's own. */
     val language: String = "",

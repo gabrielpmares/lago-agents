@@ -68,17 +68,28 @@ class PersonaTests(unittest.TestCase):
         self.assertEqual(settings["voice"], "kokoro:bm_lewis")
         self.assertFalse(settings["chime"])
 
-    def test_the_women_answer_to_their_names_in_their_own_voices(self):
+    def test_a_womans_voice_makes_him_a_woman_but_not_another_persona(self):
         import calls
         config = config_store.load()
-        self.assertEqual(calls.switch_to("let me talk to Ada", config), "ada")
-        self.api.set_persona("marina")
-        config = config_store.load()
-        self.assertEqual((voice.settings(config)["voice"], voice.settings(config)["effect"]),
-                         ("kokoro:bf_isabella", "small-creature"))
-        self.assertEqual(voice.settings(config)["wake_phrase"], "Hey Marina")
-        self.assertIn("You're a woman", team._orchestrator_prompt(config, None))
+        self.assertIsNone(calls.switch_to("let me talk to Ada", config))  # the women are gone
         self.assertIn("You're a man", personas.switch_note("chip"))
+        with mock.patch("runner.is_running", return_value=True), \
+                mock.patch("notify.tell_orchestrator") as tell:
+            self.api.save_voice({**voice.settings(config), "voice": "kokoro:bf_isabella", "effect": "small-creature"})
+        self.assertIn("You're a woman", tell.call_args.args[0])
+        config = config_store.load()
+        self.assertEqual(personas.current(config), "lago")
+        self.assertIn("You're a woman", team._orchestrator_prompt(config, None))
+
+    def test_someone_who_was_marina_is_lago_with_her_voice(self):
+        config = config_store.without_swarm(config_store.load())
+        config["orchestrator"] = {**(config.get("orchestrator") or {}), "persona": "marina"}
+        config["voice"] = {**voice.settings(config), "voice": "kokoro:bf_isabella", "effect": "small-creature"}
+        config_store.save(config)
+        config = config_store.load()
+        self.assertEqual(personas.current(config), "lago")
+        self.assertEqual(voice.settings(config)["voice"], "kokoro:bf_isabella")
+        self.assertIn("You're a woman", team._orchestrator_prompt(config, None))
 
     def test_rejects_unknown_personas(self):
         with self.assertRaises(api.ApiError):
@@ -99,8 +110,7 @@ class CallingByNameTests(unittest.TestCase):
 
     def test_every_persona_answers_to_his_name(self):
         phrases = personas.wake_phrases(config_store.load())
-        self.assertEqual(phrases, [("Hey Lago", "lago"), ("Hey Chip", "chip"), ("Hey Atlas", "atlas"),
-                                   ("Hey Marina", "marina"), ("Hey Ada", "ada"), ("Hey Iris", "iris")])
+        self.assertEqual(phrases, [("Hey Lago", "lago"), ("Hey Chip", "chip"), ("Hey Atlas", "atlas")])
         config = config_store.without_swarm(config_store.load())
         config["voice"] = {"wake_phrase": "Computer", "wake_personas": False}
         self.assertEqual(personas.wake_phrases(config), [("Computer", "lago")])
@@ -251,8 +261,9 @@ class LanguageTests(unittest.TestCase):
             self.api.preview_persona("chip")
         self.assertIn("eu sou o Chip", say.call_args.args[0])
         with mock.patch("voice.say", return_value=True) as say:
-            self.api.preview_persona("iris")
-        self.assertIn("eu sou a Iris", say.call_args.args[0])
+            self.api.preview_persona("atlas")
+        self.assertIn("eu sou o Atlas", say.call_args.args[0])
+        self.assertIn("eu sou a Lago", personas.intro("lago", "", "pt-pt", woman=True))  # in a woman's voice
 
     def test_changing_it_in_settings_tells_him(self):
         with mock.patch("runner.is_running", return_value=True), \
@@ -264,7 +275,7 @@ class LanguageTests(unittest.TestCase):
 
 
 class SwitchingByVoiceTests(unittest.TestCase):
-    """"I want to talk to Marina in Portuguese", on a call, by the wake phrase or typed."""
+    """"I want to talk to Atlas in Portuguese", on a call, by the wake phrase or typed."""
 
     def setUp(self):
         support.reset()
@@ -275,16 +286,16 @@ class SwitchingByVoiceTests(unittest.TestCase):
     def test_portuguese_phrases_switch_too(self):
         import calls
         config = config_store.load()
-        for text, wanted in (("quero falar com a Marina", "marina"), ("passa-me o Chip", "chip"),
-                             ("Olá Ada, tudo bem?", "ada"), ("I want to talk to Iris in Portuguese", "iris"),
+        for text, wanted in (("quero falar com o Atlas", "atlas"), ("passa-me o Chip", "chip"),
+                             ("Olá Lago, tudo bem?", "lago"), ("I want to talk to Chip in Portuguese", "chip"),
                              ("quiero hablar con Atlas", "atlas")):
             self.assertEqual(calls.switch_to(text, config), wanted, text)
         self.assertIsNone(calls.switch_to("quero falar contigo em português", config))
 
     def test_lago_switches_persona_himself(self):
         import lago_mcp
-        self.assertIn("switched you to Ada", lago_mcp.tool_use_persona("ada"))
-        self.assertEqual(personas.current(config_store.load()), "ada")
+        self.assertIn("switched you to Atlas", lago_mcp.tool_use_persona("atlas"))
+        self.assertEqual(personas.current(config_store.load()), "atlas")
         with self.assertRaises(team.TeamError):
             lago_mcp.tool_use_persona("Clippy")
 
@@ -292,10 +303,10 @@ class SwitchingByVoiceTests(unittest.TestCase):
         import calls, lago_mcp
         call = {"id": "c1", "state": "active", "persona": calls._persona(config_store.load())}
         self.assertEqual(calls.public(call)["language"], "")
-        lago_mcp.tool_use_persona("marina")
+        lago_mcp.tool_use_persona("chip")
         lago_mcp.tool_speak_language("Portuguese")
         shown = calls.public(call)
-        self.assertEqual((shown["language"], shown["persona"]["id"]), ("pt-PT", "marina"))
+        self.assertEqual((shown["language"], shown["persona"]["id"]), ("pt-PT", "chip"))
 
     def test_chip_speaks_portuguese_in_his_own_voice_when_it_is_installed(self):
         settings = {**voice.settings(config_store.load()), "voice": "kokoro:am_michael", "language": "pt-pt",

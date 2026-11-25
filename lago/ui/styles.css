@@ -596,7 +596,7 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .agent-card {
   all: unset; box-sizing: border-box; cursor: pointer;
-  display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 5px 12px;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 14px;
   padding: 11px 12px; min-width: 0;
   border-radius: var(--r-surface); border: 1px solid var(--border); background: var(--surface);
   transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
@@ -995,7 +995,7 @@ a.btn.primary { color: var(--accent-ink); }
   transition: color 400ms var(--ease);
 }
 .orb.mini { --orb: 30px; }
-.orb.big { --orb: 84px; }
+.orb.big { --orb: 96px; }
 .orb svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .orb .ink { fill: var(--ink); }
 .orb .ink-line { fill: none; stroke: var(--ink); stroke-linecap: round; }
@@ -1028,6 +1028,51 @@ a.btn.primary { color: var(--accent-ink); }
 /* Chip and Atlas: their own colours, greyed while asleep; Chip's antenna and Atlas's valve
    blink while they think, and Atlas's window glows while he speaks. */
 .orb[data-state="off"]:not([data-persona="lago"]) svg { filter: grayscale(1) brightness(0.8); }
+/* Lago's pixel face (LAGO_SPRITE): his eyes-shut frame flashes in for a blink, his talking
+   frame flickers in while he speaks, and asleep he keeps his eyes shut, greyed. */
+.orb image.sprite { image-rendering: pixelated; }
+.orb.mini image.sprite { image-rendering: auto; }
+.orb .shut-frame, .orb .talk-frame { opacity: 0; }
+.orb .shut-frame { animation: sprite-blink 4.6s steps(1) infinite; }
+.orb[data-state="off"] .shut-frame { animation: none; opacity: 1; }
+.orb[data-state="off"][data-persona="lago"] svg { filter: grayscale(1) brightness(0.8); }
+.orb[data-state="off"] .talk-frame, .orb[data-state="off"] .bulb-frame { animation: none; opacity: 0; }
+.orb[data-state="speaking"] .shut-frame { animation: none; }
+.orb[data-state="speaking"] .talk-frame { animation: sprite-talk 0.56s steps(1) infinite; }
+.orb[data-persona="lago"][data-state="thinking"] .head { animation: otter-perk 1.2s ease-in-out infinite; }
+.orb .bulb-frame { opacity: 0; }
+.orb[data-state="thinking"] .bulb-frame { animation: persona-think 1s ease-in-out infinite; }
+.orb[data-persona="atlas"][data-state="thinking"] .talk-frame { animation: persona-think 1.4s ease-in-out infinite; }
+.orb[data-persona="atlas"][data-state="speaking"] .talk-frame { animation: persona-think 0.6s ease-in-out infinite; }
+@keyframes sprite-blink { 0%, 93% { opacity: 0; } 94%, 97% { opacity: 1; } 98%, 100% { opacity: 0; } }
+@keyframes sprite-talk { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+/* The crew (crew.py): every agent's pixel face, which blinks now and then, each at its own time. */
+.avatar.crew, .mini-avatar.crew { padding: 0; overflow: hidden; background: var(--surface-2); }
+.avatar.crew { width: 48px; height: 48px; }
+.crew-face { position: relative; display: block; width: 100%; height: 100%; }
+.crew-face img { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.mini-avatar .crew-face img { image-rendering: auto; }
+.crew-face .blink { opacity: 0; animation: sprite-blink 4.6s steps(1) infinite; animation-delay: var(--blink-delay, 0s); }
+.crew-picker { display: grid; gap: 10px; }
+.catalog-face { padding: 0; border: 0; background: none; cursor: pointer; flex: none; border-radius: 50%; }
+.catalog-face:focus-visible { box-shadow: var(--focus); outline: none; }
+.catalog-face + .catalog-name { flex: 1; min-width: 0; text-align: left; }
+.manifest-face { display: contents; }
+.org-node { display: inline-flex; align-items: center; gap: 8px; }
+.org-node .mini-avatar, .map-node-top .mini-avatar, .task-top .mini-avatar { width: 24px; height: 24px; border-width: 1px; }
+.crew-picker p { margin: 0; max-width: 62ch; }
+.crew-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.crew-choice { display: grid; justify-items: center; gap: 4px; padding: 6px 6px 4px; border-radius: 10px; cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2); font: 500 12px/1 var(--font); }
+.crew-choice .crew-face { width: 48px; height: 48px; }
+.crew-choice:hover { border-color: var(--border-strong); color: var(--text); }
+.crew-choice:focus-visible { box-shadow: var(--focus); outline: none; }
+.crew-choice[aria-checked="true"] { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+@media (prefers-reduced-motion: reduce) {
+  .crew-face .blink, .orb .shut-frame, .orb .talk-frame, .orb .bulb-frame { animation: none; }
+  .orb[data-state="speaking"] .talk-frame { opacity: 1; }
+}
 .orb .glow { opacity: 0; transition: opacity 400ms var(--ease); }
 .orb[data-state="thinking"] .bulb { animation: persona-think 1s ease-in-out infinite; }
 .orb[data-state="thinking"] .glow { opacity: 0.5; animation: persona-think 1.4s ease-in-out infinite; }

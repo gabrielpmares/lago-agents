@@ -314,6 +314,10 @@ def _status(account_id):
     if not token(account_id):
         return {**_auth_status(account_id, False), "token": False}
     state = {**_auth_status(account_id, True), "token": True}
+    # The token wins over the folder's login, which may be someone else (~/.claude after a
+    # /login): the email saved with the token says who the token is.
+    state["email"] = state["email"] or \
+        (all_accounts(config_store.load()).get(account_id) or {}).get("email", "")
     if not state["email"] or not state["plan"]:
         try:
             folder = _auth_status(account_id, False)

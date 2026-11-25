@@ -54,9 +54,11 @@ THREADS_FILE = MEMORY_DIR / "threads.md"  # where things stand, rewritten each t
 SUMMARIZED_FILE = MEMORY_DIR / "summarized.json"  # session id -> written down up to (epoch)
 LOCK_FILE = MEMORY_DIR / ".lock"
 
-# Context size (one API call) after which he starts fresh. His instructions and tools alone
-# are about 30k, so this sits well above that: below it he'd restart after every message.
-NEW_CONVERSATION_TOKENS = 200_000
+# Context size (one API call) after which he starts fresh. Every call re-reads all of it, so
+# a smaller one costs less on every message; his notes and "where things stand" carry the
+# thread over. His instructions and tools alone are about 30k: far below 100k he'd restart
+# after every few messages.
+NEW_CONVERSATION_TOKENS = 100_000
 DAY_STARTS_HOUR = 4               # work past midnight still counts as the same day
 RECENT_DAYS = 3                   # earlier days whose headlines go into every new conversation
 DAY_LIMIT = 2500                  # characters of today's (or the last day's) notes

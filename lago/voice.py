@@ -391,7 +391,8 @@ def speak_reply(config, reply):
 def announce(config, kind, project_name):
     """Speak the phrase for this kind of event, if the settings allow. Returns what was said."""
     voice = settings(config)
-    if not voice["enabled"] or kind not in voice["kinds"] or quiet_now(voice):
+    # "Quiet" (talk off) silences everything he'd say on his own, news included.
+    if not voice["enabled"] or not voice["talk"] or kind not in voice["kinds"] or quiet_now(voice):
         return ""
     text = phrase(config, kind, project_name)
     return text if text and say(text, voice, KIND_CATEGORY.get(kind, "progress")) else ""
@@ -470,7 +471,7 @@ def say(text, voice=None, category="progress"):
     if not available:
         return False
     # Without his own voice here (a Mac without Kokoro), one of the same sex and language:
-    # Marina doesn't get Daniel, nor Chip Samantha, nor George Duarte.
+    # a woman's voice doesn't become Daniel, nor Chip's Samantha, nor George Duarte.
     woman = languages.woman(voice["voice"])
     same = [v for v in available if languages.woman(v) == woman]
     chosen = voice["voice"] if voice["voice"] in available else \

@@ -473,8 +473,8 @@ ORCHESTRATOR_TOOLS = {
     },
     "use_persona": {
         "description": "Become another persona when the human asks for one by name, in any "
-                       "words or language (\"I want to talk to Marina\", \"quero falar com o "
-                       "Chip\", \"put Iris on\"): your name, face, voice and manner change; "
+                       "words or language (\"I want to talk to Atlas\", \"quero falar com o "
+                       "Chip\", \"put Lago back on\"): your name, face, voice and manner change; "
                        "you're the same assistant with the same memory and work. If they also "
                        "name a language (\"... in Portuguese\"), call speak_language too. "
                        "Personas: " + ", ".join(f"{p['name']} ({p['figure'].lower()})"
@@ -2271,6 +2271,8 @@ def tool_announce(text):
     settings = voice.settings(config)
     if not settings["enabled"]:
         return "The voice is switched off in the app, so nothing was said."
+    if not settings["talk"]:
+        return "The human asked you to be quiet (talk is off), so nothing was said."
     if voice.quiet_now(settings):
         return "It's the human's quiet hours, so nothing was said."
     text = team.clip(text.strip(), 300)

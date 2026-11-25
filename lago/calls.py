@@ -58,7 +58,7 @@ KIND_GROUPS = {
 DEFAULTS = {"ring": True, "wait_minutes": 10, "kinds": ["stuck", "decisions", "crashes"]}
 
 # "Let me talk to Chip", "put Atlas on", "switch to Lago", "Hey Chip, ...", and in Portuguese
-# and Spanish: "quero falar com a Marina", "passa-me o Chip", "olá Ada", "hablar con Iris".
+# and Spanish: "quero falar com o Atlas", "passa-me o Chip", "olá Lago", "hablar con Chip".
 SWITCH = (r"\b(?:talk|speak|chat)\s+(?:to|with)\s+({names})\b",
           r"\b(?:put|get|bring)\s+({names})\s+on\b",
           r"\bswitch\s+(?:me\s+)?(?:over\s+)?to\s+({names})\b",

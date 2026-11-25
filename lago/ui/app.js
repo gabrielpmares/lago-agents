@@ -366,9 +366,34 @@ const TEAM_ICONS = ["users-three", "megaphone", "code", "bank", "robot", "rocket
 
 const pill = (status) => h("span", { class: `pill ${status}` }, STATUS_LABELS[status] || status);
 
-function initials(name) {
-  const words = name.split(/\s+/).filter((w) => /\p{L}/u.test(w));
-  return (words.length > 1 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+/* Every agent is one of the crew (crew.py): a pixel face that blinks now and then. */
+function characterOf(id) {
+  return state.live?.characters?.[id] || state.characters?.[id] || "patch";
+}
+function crewInfo(character) {
+  return (state.crew || []).find((c) => c.id === character) || { id: character, name: character, role: "", frames: [] };
+}
+function crewSprite(character) {
+  const info = crewInfo(character);
+  return h("span", { class: "crew-face", style: `--blink-delay:-${(Math.random() * 4.6).toFixed(2)}s` },
+    h("img", { src: `crew/${character}.png`, alt: "", draggable: "false" }),
+    info.frames.includes("blink") ? h("img", { class: "blink", src: `crew/${character}-blink.png`, alt: "", draggable: "false" }) : null);
+}
+/* The nine crew faces to pick from (Lago is only ever Lago); onPick gets the character id. */
+function crewChoices(current, onPick) {
+  return h("div", { class: "crew-choices", role: "radiogroup", "aria-label": "Character" },
+    (state.crew || []).filter((c) => c.id !== "lago").map((c) => h("button", {
+      type: "button", class: "crew-choice", role: "radio", "aria-checked": String(c.id === current), title: `${c.name} · ${c.role}`,
+      onclick: (e) => onPick(c.id, e.currentTarget),
+    }, crewSprite(c.id), h("span", {}, c.name))));
+}
+function crewFace(character, cls = "avatar") {
+  const info = crewInfo(character);
+  return h("span", { class: `${cls} crew`, title: info.role ? `${info.name} · ${info.role}` : info.name }, crewSprite(character));
+}
+function agentFace(id, cls = "avatar") {
+  const info = crewInfo(characterOf(id));
+  return h("span", { class: `${cls} crew`, title: info.role ? `${info.name} · ${info.role}` : info.name }, crewSprite(info.id));
 }
 
 function humanize(definition) {
@@ -1062,8 +1087,8 @@ function teamCard(teamId, team) {
         h("span", { class: "faint" }, `${members.length} agent${members.length === 1 ? "" : "s"}, `,
           running.length ? h("strong", { class: "dash-running" }, `${running.length} running`) : "none running"))),
     h("div", { class: "dash-team-people" },
-      members.slice(0, shown).map(([id, a]) => h("a", { class: `mini-avatar${RUNNING(liveOf(id).status) ? " on" : ""}${id === lead ? " lead" : ""}`,
-        href: `#agent/${id}`, dataset: { agent: id }, title: `${a.name}${id === lead ? " (lead)" : ""} · ${STATUS_LABELS[liveOf(id).status] || liveOf(id).status}` }, initials(a.name))),
+      members.slice(0, shown).map(([id, a]) => h("a", { class: `mini-avatar crew${RUNNING(liveOf(id).status) ? " on" : ""}${id === lead ? " lead" : ""}`,
+        href: `#agent/${id}`, dataset: { agent: id }, title: `${a.name}${id === lead ? " (lead)" : ""} · ${STATUS_LABELS[liveOf(id).status] || liveOf(id).status}` }, crewSprite(characterOf(id)))),
       members.length > shown ? h("span", { class: "mini-avatar more" }, `+${members.length - shown}`) : null),
     h("div", { class: "dash-team-foot" },
       running.length ? h("button", { class: "btn small ghost", onclick: async (e) => {
@@ -1098,7 +1123,7 @@ function agentCard(id, isLead) {
   }
   return h("a", { class: `agent-card${isLead ? " lead" : ""}`, href: agent.conductor ? `#work/${agent.workspace}` : `#agent/${id}`, dataset: { agent: id, status: l.status },
       "aria-label": `${agent.name}, ${STATUS_LABELS[l.status] || l.status}` },
-    h("span", { class: "avatar" }, initials(agent.name)),
+    agentFace(id),
     h("span", { class: "agent-name truncate", title: agent.name }, agent.name, isLead && !agent.conductor ? icon("crown-simple", "ph-fill") : null),
     h("span", { class: "agent-line" }, pill(l.status), h("span", { class: "agent-activity truncate", title: activity }, activity)));
 }
@@ -1141,7 +1166,7 @@ views.agent = (root, alive, agentId) => {
     h("nav", { class: "crumbs", "aria-label": "Breadcrumb" }, h("a", { href: "#overview" }, "Overview"), icon("caret-right"),
       agent.swarm ? h("a", { href: "#swarm" }, team.name || agent.team) : h("span", {}, team.name || agent.team)),
     h("header", { class: "agent-head" },
-      h("span", { class: "avatar" }, initials(agent.name)),
+      agentFace(agentId),
       h("div", {},
         h("h1", {}, agent.name, pillSlot),
         h("p", {}, agent.conductor ? "Picks agents for your requests and runs the plans you approve"
@@ -1258,12 +1283,34 @@ views.agent = (root, alive, agentId) => {
     })));
   }
 
+  /* Who this agent is among the crew: its face and temperament. Every run of the same swarm
+     agent, or every task's lead, shares one choice. */
+  function characterPicker() {
+    const current = characterOf(agentId);
+    const info = crewInfo(current);
+    const shared = agent.conductor ? "Every task's lead has this character." : agent.swarm ? `Every run of ${agent.definition || "this agent"} has this character.` : "";
+    return h("div", { class: "crew-picker" },
+      h("p", { class: "faint" }, `${info.name}: ${info.manner || ""} It sets the tone of its messages, not what it does. ${shared}`),
+      crewChoices(current, (character, button) => runAction(button, async () => {
+            const res = await bridge.call("set_character", { agent_id: agentId, character });
+            state.characters = res.characters;
+            if (state.live) state.live.characters = res.characters;
+            return res;
+          }).then((ok) => {
+            if (!ok || !alive()) return;
+            lastTabKey = "";
+            renderTab();
+            root.querySelector(".agent-head .avatar")?.replaceWith(agentFace(agentId));
+          })));
+  }
+
   function setupTab() {
     const entry = agent.swarm && !agent.conductor ? catalogEntry(agent.definition) : null;
     const def = entry ? { name: entry.id, description: entry.summary, path: entry.path, model: entry.model }
       : agent.swarm ? null : state.definitions.find((d) => d.name === agent.definition);
     const row = (label, value) => h("div", { class: "row" }, h("div", { class: "row-main" }, h("span", { class: "row-sub" }, label), h("span", {}, value)));
     return h("div", { class: "rows" },
+      agent.orchestrator ? null : row("Character", characterPicker()),
       row("Agent definition", def ? [h("span", { class: "mono" }, def.name), h("div", { class: "def-desc" }, def.description), h("div", { class: "faint mono", style: "font-size:12px" }, def.path)]
         : agent.conductor ? "A task's lead (prompts/conductor.md)" : agent.definition ? `${agent.definition} (not found)` : "None: plain Claude Code with Lago's team instructions"),
       row("Works in", h("span", { class: "mono" }, data.cwd)),
@@ -1893,7 +1940,7 @@ function orgChart(config) {
   const node = (id) => {
     const a = config.agents[id];
     const kids = Object.keys(config.agents).filter((k) => config.agents[k].reports_to === id);
-    return h("li", {}, h("span", { class: "org-node" }, h("a", { href: `#agent/${id}` }, a.name),
+    return h("li", {}, h("span", { class: "org-node" }, agentFace(id, "mini-avatar"), h("a", { href: `#agent/${id}` }, a.name),
       h("span", { class: "faint" }, ` ${humanize(a.definition || "")}`)),
       kids.length ? h("ul", {}, kids.map(node)) : null);
   };
@@ -2582,12 +2629,26 @@ function manifestDialog(id) {
   const e = catalogEntry(id);
   if (!e) { toast(`There's no manifest for ${id}.`, "error"); return Promise.resolve(); }
   const prose = (label, text) => (text ? [h("dt", {}, label), h("dd", {}, text)] : null);
+  // Its character: every run of it gets this face and temperament (crew.py).
+  const faceSlot = h("span", { class: "manifest-face" }, crewFace(e.character));
+  const pickSlot = h("div", { class: "crew-picker" });
+  const drawPicker = () => fill(pickSlot, h("h3", { class: "label" }, "Character"),
+    h("p", { class: "faint" }, `${crewInfo(e.character).name}: ${crewInfo(e.character).manner || ""} Every run of it has this character. It sets the tone of its messages, not what it does.`),
+    crewChoices(e.character, (character, button) => runAction(button, async () => {
+      const res = await bridge.call("set_catalog_character", { catalog_id: e.id, character });
+      e.character = res.character;
+      state.characters = res.characters;
+      if (state.live) state.live.characters = res.characters;
+      return res;
+    }).then((ok) => { if (ok) { fill(faceSlot, crewFace(e.character)); drawPicker(); } })));
+  drawPicker();
   return openDialog((close) => h("form", { method: "dialog", onsubmit: (ev) => { ev.preventDefault(); close(); } },
     h("div", { class: "manifest-head" },
-      h("span", { class: "team-icon" }, icon(DOMAIN_ICONS[e.domain] || "cube")),
+      faceSlot,
       h("div", { style: "flex:1;min-width:0" }, h("h2", {}, e.name), h("p", { class: "faint mono", style: "font-size:12px" }, `${e.id} · ${e.domain}`)),
       h("span", { class: `pill ${e.enabled ? "working" : "stopped"}` }, e.enabled ? "On" : "Off")),
     h("p", {}, e.summary),
+    pickSlot,
     h("dl", { class: "manifest-prose" }, prose("Requires", e.requires), prose("Use when", e.use_when), prose("Avoid when", e.avoid_when)),
     h("div", {}, h("h3", { class: "label" }, "Inputs"),
       e.inputs.length ? h("div", { class: "io-list" }, e.inputs.map((i) => h("div", { class: "io" },
@@ -4039,7 +4100,9 @@ views.swarm = (root, alive, agentId) => {
     const required = e.inputs.filter((i) => i.required);
     return h("article", { class: `catalog-card${e.enabled ? "" : " off"}` },
       h("div", { class: "catalog-top" },
-        h("button", { type: "button", class: "catalog-name", onclick: () => manifestDialog(e.id), title: "Read the manifest" }, e.name),
+        h("button", { type: "button", class: "catalog-face", onclick: () => manifestDialog(e.id).then(render), title: `${crewInfo(e.character).name}: read the manifest or change the character` },
+          crewFace(e.character, "mini-avatar")),
+        h("button", { type: "button", class: "catalog-name", onclick: () => manifestDialog(e.id).then(render), title: "Read the manifest" }, e.name),
         h("button", { class: "switch", role: "switch", type: "button", "aria-checked": String(e.enabled),
           "aria-label": `${e.name}: ${e.enabled ? "on" : "off"}`, title: e.enabled ? "On: tasks can use it" : "Off: tasks can't see it",
           onclick: async (ev) => {
@@ -5354,72 +5417,22 @@ const REPORT_KINDS = {
   news: ["newspaper", "News"], decided: ["gavel", "Lago decided for you"],
 };
 
-/* Lago's face, by persona (personas.py): an otter, a retro computer or a diving robot who show
+/* Lago's face, by persona (personas.py): the crew's host, a nerdy computer or a steel helmet who show
    what he's doing (off, idle, listening, thinking, speaking, attention; styles.css animates
    each). The page has a big one; the sidebar link a small one. */
-const OTTER_SVG = `<svg viewBox="0 0 48 48"><circle class="part ring" cx="24" cy="25" r="22.5"/><g class="head">
-  <g class="part ears"><circle cx="8.6" cy="20" r="3.6" fill="currentColor"/><circle cx="39.4" cy="20" r="3.6" fill="currentColor"/>
-    <circle class="ink" cx="8.6" cy="20" r="1.5" fill-opacity=".35"/><circle class="ink" cx="39.4" cy="20" r="1.5" fill-opacity=".35"/></g>
-  <path fill="currentColor" d="M24 13c10.5 0 18 6 18 14.5S34.5 41 24 41 6 36 6 27.5 13.5 13 24 13z"/>
-  <path class="muzzle" d="M10 31.5c2.5-4 8-5.5 14-5.5s11.5 1.5 14 5.5c-2 5.5-7.5 8-14 8s-12-2.5-14-8z"/>
-  <circle class="muzzle" cx="19.6" cy="31.6" r="5.4"/><circle class="muzzle" cx="28.4" cy="31.6" r="5.4"/>
-  <g class="ink" fill-opacity=".45"><circle cx="17" cy="30.6" r=".7"/><circle cx="18.6" cy="33" r=".7"/><circle cx="31" cy="30.6" r=".7"/><circle cx="29.4" cy="33" r=".7"/></g>
-  <path class="ink-line" stroke-opacity=".35" stroke-width="1" d="M14.5 31.4 7 30M14.8 33.6 7.5 35M33.5 31.4 41 30M33.2 33.6l7.3 1.4"/>
-  <g class="part eyes"><circle class="ink" cx="16.4" cy="22.6" r="2.5"/><circle class="ink" cx="31.6" cy="22.6" r="2.5"/>
-    <circle fill="#fff" fill-opacity=".85" cx="17.2" cy="21.8" r=".7"/><circle fill="#fff" fill-opacity=".85" cx="32.4" cy="21.8" r=".7"/></g>
-  <path class="shut ink-line" stroke-width="1.6" d="M13.9 22.8q2.5 1.8 5 0M29.1 22.8q2.5 1.8 5 0"/>
-  <path class="ink" d="M20.6 26.4c0-1 1.5-1.6 3.4-1.6s3.4.6 3.4 1.6c0 1.4-2 2.8-3.4 2.8s-3.4-1.4-3.4-2.8z"/>
-  <path class="ink-line" stroke-width="1.3" d="M24 29.2v2"/><path class="smile ink-line" stroke-width="1.3" d="M21 33q1.5 1.2 3-.4 1.5 1.6 3 .4"/>
-  <g class="part open mouth"><path class="ink" d="M20.8 32.8q1.6.9 3.2-.4 1.6 1.3 3.2.4c0 2.9-1.4 4.8-3.2 4.8s-3.2-1.9-3.2-4.8z"/><path fill="#e8838a" d="M21.9 36.3c.7-1 3.5-1 4.2 0-.6.9-1.4 1.3-2.1 1.3s-1.5-.4-2.1-1.3z"/></g></g></svg>`;
+/* Lago, Chip and Atlas as pixel sprites (ui/crew/, made with PixelLab): the face at rest and
+   whole frames that styles.css swaps in by his state: eyes shut (a blink, asleep), mouth open
+   or window lit (speaking), Chip's bulb lit (thinking). */
+function spriteFace(id, frames) {
+  const frame = (name, cls) => frames.includes(name) ? `<image class="sprite ${cls}" href="crew/${id}-${name}.png" width="48" height="48"/>` : "";
+  return `<svg viewBox="0 0 48 48"><circle class="part ring" cx="24" cy="25" r="22.5"/><g class="head">
+  <image class="sprite" href="crew/${id}.png" width="48" height="48"/>${frame("blink", "shut-frame")}${frame("talk", "talk-frame")}${frame("bulb", "bulb-frame")}</g></svg>`;
+}
+const LAGO_SPRITE = spriteFace("lago", ["blink", "talk"]);
 
-const CHIP_SVG = `<svg viewBox="0 0 48 48"><circle class="part ring" cx="24" cy="25" r="22.5"/><g class="head">
-  <g class="part ears"><path d="M34.5 9l3.6-5" stroke="#a49880" stroke-width="1.6" stroke-linecap="round"/>
-    <circle class="part bulb" cx="38.4" cy="3.6" r="2" fill="#ff9d3c"/></g>
-  <path fill="#a49880" d="M18 37.5h12l2.6 5H15.4z"/><rect x="12.5" y="41.8" width="23" height="2.8" rx="1.4" fill="#8f846d"/>
-  <rect x="6.5" y="8.5" width="35" height="29.5" rx="6" fill="#ddd3bb"/>
-  <rect x="6.5" y="31" width="35" height="7" rx="3" fill="#cfc4a9"/>
-  <rect x="10" y="12" width="28" height="18.5" rx="4" fill="#b9ad92"/>
-  <rect x="11.5" y="13.5" width="25" height="15.5" rx="3" fill="#10241d"/>
-  <path fill="#fff" fill-opacity=".07" d="M11.5 16.5a3 3 0 0 1 3-3H26l-14.5 9z"/>
-  <rect x="25" y="33.4" width="11" height="1.6" rx=".8" fill="#8f846d"/><circle cx="12" cy="34.2" r="1.1" fill="#7dffb0"/>
-  <g class="part eyes" fill="#7dffb0"><rect x="16.4" y="17" width="3.8" height="4.8" rx=".6"/><rect x="27.8" y="17" width="3.8" height="4.8" rx=".6"/></g>
-  <path class="shut" fill="none" stroke="#7dffb0" stroke-width="1.5" d="M16.2 20.2h4.2M27.6 20.2h4.2"/>
-  <path class="smile" fill="none" stroke="#7dffb0" stroke-width="1.5" d="M18.6 23.6v1.4h10.8v-1.4"/>
-  <rect class="part open" x="20.4" y="23.2" width="7.2" height="3.8" rx=".6" fill="#7dffb0"/></g></svg>`;
-
-// Atlas has no face: his window glows when he speaks.
-const ATLAS_SVG = `<svg viewBox="0 0 48 48"><circle class="part ring" cx="24" cy="25" r="22.5"/><g class="head">
-  <rect x="22.8" y="6" width="2.4" height="3.6" fill="#9a722e"/><rect class="part bulb" x="20.6" y="3.4" width="6.8" height="3.2" rx="1.2" fill="#ecc97a"/>
-  <g class="part ears"><circle cx="7.8" cy="25" r="3.6" fill="#17324a" stroke="#ecc97a" stroke-width="1.6"/>
-    <circle cx="40.2" cy="25" r="3.6" fill="#17324a" stroke="#ecc97a" stroke-width="1.6"/></g>
-  <path fill="#9a722e" d="M11 37h26l1.6 7.2H9.4z"/>
-  <g fill="#ecc97a"><circle cx="14" cy="40.6" r="1.1"/><circle cx="24" cy="40.6" r="1.1"/><circle cx="34" cy="40.6" r="1.1"/></g>
-  <circle cx="24" cy="25" r="16.5" fill="#c99a45"/>
-  <path fill="none" stroke="#f2d48f" stroke-opacity=".75" stroke-width="2" stroke-linecap="round" d="M12.6 18.2A13.5 13.5 0 0 1 22 11.6"/>
-  <g fill="#ecc97a"><circle cx="24" cy="11.6" r="1.1"/><circle cx="37.4" cy="25" r="1.1"/><circle cx="24" cy="38.4" r="1.1"/><circle cx="10.6" cy="25" r="1.1"/></g>
-  <circle cx="24" cy="25" r="10.4" fill="#17324a" stroke="#ecc97a" stroke-width="2.6"/>
-  <circle class="part glow" cx="24" cy="25" r="8.4" fill="#8fe3ff" fill-opacity=".4"/>
-  <path fill="none" stroke="#fff" stroke-opacity=".22" stroke-width="1.8" stroke-linecap="round" d="M17.4 20.2a8 8 0 0 1 5-4.2"/>
-  <path fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="1.4" stroke-linecap="round" d="M31.2 29.4a8 8 0 0 1-3.6 3.6"/></g></svg>`;
-
-const PERSONA_FACES = { lago: OTTER_SVG, chip: CHIP_SVG, atlas: ATLAS_SVG };
-/* Marina, Ada and Iris: the same drawings in their own colours. "fur" is the otter's (his is the
-   accent); "colours" swaps one colour of the drawing for another. Plain JSON, because
-   android/persona-faces.py reads it too. */
-const PERSONA_RECOLOURS = {
-  "marina": {"face": "lago", "fur": "#E57F9F"},
-  "ada": {"face": "chip", "colours": {"#ddd3bb": "#e6d9f2", "#cfc4a9": "#d5c4e8", "#b9ad92": "#bca6d8",
-    "#a49880": "#a08bc2", "#8f846d": "#8a74ad", "#10241d": "#2a1033", "#7dffb0": "#ff8fd8", "#ff9d3c": "#7fe7ff"}},
-  "iris": {"face": "atlas", "colours": {"#9a722e": "#8c5a6b", "#ecc97a": "#f4b8c8", "#c99a45": "#c97b8e",
-    "#f2d48f": "#f9d3dd", "#17324a": "#3a1840", "#8fe3ff": "#ff9be6"}}
-};
+const PERSONA_FACES = { lago: LAGO_SPRITE, chip: spriteFace("chip", ["blink", "talk", "bulb"]), atlas: spriteFace("atlas", ["talk"]) };
 function personaFace(id) {
-  const recolour = PERSONA_RECOLOURS[id];
-  if (!recolour) return PERSONA_FACES[id] || OTTER_SVG;
-  let svg = PERSONA_FACES[recolour.face];
-  for (const [from, to] of Object.entries(recolour.colours || {})) svg = svg.replaceAll(from, to);
-  if (recolour.fur) svg = svg.replace("<svg ", `<svg style="color:${recolour.fur};--muzzle:color-mix(in srgb, ${recolour.fur} 28%, #ffffff)" `);
-  return svg;
+  return PERSONA_FACES[id] || LAGO_SPRITE;
 }
 
 function lagoOrb(size = "", persona = state.persona) {
@@ -5427,7 +5440,7 @@ function lagoOrb(size = "", persona = state.persona) {
   orb.innerHTML = personaFace(persona);
   return orb;
 }
-document.querySelectorAll(".orb:empty").forEach((orb) => { orb.innerHTML = OTTER_SVG; });  // the sidebar's, until init says who he is
+document.querySelectorAll(".orb:empty").forEach((orb) => { orb.innerHTML = LAGO_SPRITE; });  // the sidebar's, until init says who he is
 
 /* The three personas as cards: his face, what he's like, and a button to hear him. */
 function personaCards(selected, onPick) {
@@ -7312,7 +7325,7 @@ views.map = (root, alive, projectId, sub) => {
     return h("button", { type: "button", class: `map-node k-${n.kind} s-${status}${selected === n.id ? " on" : ""}${n.held ? " held" : ""}`, dataset: { id: n.id },
       style: `left:${at.x}px;top:${at.y}px;width:${W}px`, "aria-label": `${n.label}: ${STATUS_LABELS[status] || status || "project"}`,
       onclick: () => { selected = n.id; lastKey = ""; render(); openPanel(n); } },
-      h("span", { class: "map-node-top" }, icon(MAP_KIND_ICONS[n.kind] || "circle"), h("strong", {}, n.label),
+      h("span", { class: "map-node-top" }, n.kind === "agent" || n.kind === "lead" ? agentFace(n.id, "mini-avatar") : icon(MAP_KIND_ICONS[n.kind] || "circle"), h("strong", {}, n.label),
         n.codex ? h("span", { class: "badge", title: "Runs on Codex" }, "Codex") : null),
       status ? h("span", { class: "map-node-status" }, h("span", { class: `map-dot s-${status}` }), n.held ? "On hold" : STATUS_LABELS[status] || status) : h("span", { class: "map-node-status faint" }, `${data.nodes.filter((x) => x.kind === "task").length} tasks open`),
       n.detail ? h("span", { class: "map-node-detail" }, n.detail) : n.task ? h("span", { class: "map-node-detail" }, n.task.title) : null);
@@ -7355,7 +7368,7 @@ views.map = (root, alive, projectId, sub) => {
   let panelHead = null;
   function refreshPanelHead(n) {
     if (!panelHead) return;
-    fill(panelHead, h("div", { class: "task-top" }, icon(MAP_KIND_ICONS[n.kind] || "circle"), h("strong", {}, n.label),
+    fill(panelHead, h("div", { class: "task-top" }, n.kind === "agent" || n.kind === "lead" ? agentFace(n.id, "mini-avatar") : icon(MAP_KIND_ICONS[n.kind] || "circle"), h("strong", {}, n.label),
       n.kind !== "project" ? h("span", { class: `pill ${n.status}` }, n.held ? "On hold" : STATUS_LABELS[n.status] || n.status) : null),
       n.detail ? h("p", { class: "muted", style: "margin:6px 0 0" }, n.detail) : null,
       n.task ? h("p", { class: "faint", style: "margin:4px 0 0;font-size:12.5px" }, `Task #${n.task.id}: ${n.task.title}`) : null);
@@ -7918,6 +7931,8 @@ function appearanceSwitch(current) {
     state.swarmTeam = init.config.teams.swarm || null;
     applyTheme(init.theme);
     state.personas = init.personas || [];
+    state.crew = init.crew || [];
+    state.characters = init.characters || {};
     applyFeatures(init.features, init.feature_list);
     applyPersona(init.persona || "lago");
     const featuresLink = byId("features-link");
