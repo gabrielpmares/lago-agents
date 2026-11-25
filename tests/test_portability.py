@@ -11,6 +11,7 @@ import support
 
 import agentdefs
 import config_store
+import desktop
 import portability
 
 
@@ -63,7 +64,7 @@ class PortabilityTests(unittest.TestCase):
         portability.apply(out)
         self.assertEqual((self.app / "claude-agents/qa-engineer.md").read_text(), "my own qa")  # kept
         self.assertTrue((self.app / "catalog/agents/sql-migrator.md").exists())
-        self.assertTrue((self.links / "skills/sql-style").is_symlink())
+        self.assertTrue(desktop.is_link(self.links / "skills/sql-style"))
         config = config_store.load()
         self.assertEqual(config["teams"]["dev"]["cwd"], "~")
         self.assertEqual(config["agents"]["dev-qa"]["reports_to"], "dev-lead")

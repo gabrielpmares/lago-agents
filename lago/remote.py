@@ -53,7 +53,12 @@ import threading
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from socketserver import ThreadingUnixStreamServer
+try:
+    from socketserver import ThreadingUnixStreamServer
+except ImportError:  # Windows: no server for Unix sockets, so no company tailnet
+    class ThreadingUnixStreamServer:
+        def __init__(self, *_):
+            raise OSError("The company tailnet needs Linux or macOS")
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 

@@ -121,13 +121,24 @@ def _names(agent_id):
     return names, agent.get("project") or ""
 
 
+def _path(path):
+    """A path as rules match it: on Windows with forward slashes and in lower case, since
+    C:\\W\\.env and c:/w/.env are one file there."""
+    return path.replace("\\", "/").lower() if os.name == "nt" else path
+
+
+def _matches(rule, tool, what):
+    pattern = _path(rule["pattern"]) if tool in FILE_TOOLS else rule["pattern"]
+    return fnmatch.fnmatchcase(what, pattern)
+
+
 def _allows(rule, tool, what):
     """Whether an allow rule's pattern covers the call, read narrowly (see the top)."""
     if tool in FILE_TOOLS and what:
-        what = os.path.normpath(what)
+        what = _path(os.path.normpath(what))
     if tool == "Bash" and (SHELL_CONTROL & set(what)) - set(rule["pattern"]):
         return False
-    return fnmatch.fnmatchcase(what, rule["pattern"])
+    return _matches(rule, tool, what)
 
 
 def decide(agent_id, tool, tool_input):
@@ -146,7 +157,7 @@ def decide(agent_id, tool, tool_input):
         if rule["pattern"] not in ("", "*"):
             if rule["decision"] == "allow" and not _allows(rule, tool, what):
                 continue
-            if rule["decision"] != "allow" and not fnmatch.fnmatchcase(what, rule["pattern"]):
+            if rule["decision"] != "allow" and not _matches(rule, tool, _path(what) if tool in FILE_TOOLS else what):
                 continue
         rank = (rule["agent"] != "*", bool(rule["project"]), rule["pattern"] not in ("", "*"),
                 rule["tool"] != "*", DECISIONS.index(rule["decision"]))

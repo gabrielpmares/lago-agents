@@ -40,6 +40,7 @@ from pathlib import Path
 
 import cache
 import config_store
+import desktop
 import hub
 import token_usage
 from config_store import STATE_DIR
@@ -103,6 +104,8 @@ def trust_folder(folder):
     Code's "Do you trust this folder?". The folder itself: a trusted parent doesn't cover a
     folder that is its own git repository."""
     path = Path(os.path.expanduser(str(folder))).resolve()
+    if desktop.IS_WINDOWS:
+        path = path.as_posix()  # how Claude Code names it there: C:/Users/...
     for account_id in all_accounts(config_store.load()):
         target = state_file(account_id)
         try:
@@ -255,7 +258,7 @@ def prepare(account_id):
     for name in SHARED:
         source, link = MAIN_DIR / name, folder / name
         if source.exists() and not link.exists() and not link.is_symlink():
-            link.symlink_to(source)
+            desktop.link(link, source)
     # Start from the main account's settings file (onboarding done, trusted folders) without
     # its login, so the first session doesn't stop at Claude Code's setup questions.
     state_file = folder / ".claude.json"
@@ -281,7 +284,7 @@ def remove(account_id):
     except Exception:
         pass
     for entry in folder.iterdir():
-        if entry.is_symlink():
+        if desktop.is_link(entry):
             entry.unlink()
     shutil.rmtree(folder)
     cache.forget(f"account:{account_id}:")

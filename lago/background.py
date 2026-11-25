@@ -10,7 +10,6 @@ takes over while the service isn't holding the lock, so nothing fires twice.
     python3 background.py      # what the service runs
 """
 
-import fcntl
 import logging
 import threading
 import time
@@ -19,6 +18,7 @@ import activity
 import backups
 import connectors
 import evals
+import filelock
 import ghcatalog
 import notify
 import routines
@@ -42,7 +42,7 @@ def _take_lock():
     """The open lock file if this process got it, else None. Kept open while we run."""
     lock = open(LOCK_PATH, "w")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        filelock.lock(lock, wait=False)
     except BlockingIOError:
         lock.close()
         return None

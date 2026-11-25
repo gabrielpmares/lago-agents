@@ -31,7 +31,7 @@ class CodexRuntimeTests(unittest.TestCase):
         parts = shlex.split(cmd.split(" - < ")[0])
         self.assertEqual(parts[:2], ["codex", "exec"])
         self.assertIn('mcp_servers.lago.env={LAGO_AGENT_ID = "r3-web", XDG_STATE_HOME = "/tmp/s"}', parts)
-        self.assertIn('mcp_servers.lago.args=["/app/lago_mcp.py"]', parts)
+        self.assertIn('mcp_servers.lago.args=["/app/lago_mcp.py"]', [p.replace("\\\\", "/") for p in parts])
         self.assertEqual(parts[parts.index("--sandbox") + 1], "workspace-write")
         self.assertEqual(parts[parts.index("--model") + 1], "gpt-5-codex")
         free = codex_runtime.command("r3-web", {"swarm": True, "unrestricted": True, "model": "opus"}, {}, "/w",

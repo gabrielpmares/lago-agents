@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 
 import config_store
+import desktop
+from detach import DETACHED
 import features
 import languages
 from config_store import APP_DIR, STATE_DIR
@@ -99,7 +101,7 @@ SAY_WOMEN = {"Samantha", "Karen", "Moira", "Tessa", "Fiona", "Victoria", "Joana"
              "Federica", "Emma", "Lekha", "Kiyara", "Kyoko", "O-ren", "Tingting", "Meijia", "Sinji",
              "Lilian", "Flo", "Sandy", "Shelley", "Grandma"}
 # Speak one announcement at a time: each waits for this lock (flock(1) isn't on every system).
-QUEUE_PY = "import fcntl, subprocess, sys; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); sys.exit(subprocess.call(sys.argv[2:]))"
+QUEUE_PY = f"import subprocess, sys; sys.path.insert(0, {str(APP_DIR)!r}); import filelock; f = open(sys.argv[1], 'a'); filelock.lock(f); sys.exit(subprocess.call(sys.argv[2:]))"
 # Effects speak.py can put on Kokoro and Edge voices (its EFFECTS has the filters): robots,
 # places and devices the voice comes through, creatures, and moods.
 EFFECTS = {"": "None", "ai-assistant": "AI assistant", "retro-computer": "Retro computer",
@@ -262,7 +264,7 @@ def play_file(path):
     command = play_command(path) if path else None
     if command:
         _reap(subprocess.Popen(command, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True))
+                               stderr=subprocess.DEVNULL, **DETACHED))
 
 
 def _reap(proc):
@@ -274,6 +276,8 @@ def _reap(proc):
 
 def _alive(pid):
     """The process runs (a zombie, ended but not yet collected, doesn't count)."""
+    if desktop.IS_WINDOWS:
+        return desktop.process_alive(pid)
     stat = Path(f"/proc/{pid}/stat")
     if stat.exists():
         try:
@@ -427,7 +431,7 @@ def hush():
         try:
             import desktop
             if str(LOCK_FILE) in " ".join(desktop.process_command(group)):
-                os.killpg(group, signal.SIGTERM)
+                desktop.end_group(group, signal.SIGTERM)
         except OSError:
             pass  # already finished
 
@@ -533,9 +537,9 @@ def say(text, voice=None, category="progress"):
             last = (say_voice(language, woman) if language else None) or ("say:Samantha" if woman else "say:Daniel")
             command += " || " + shlex.join(["say", "-v", last.partition(":")[2], "--", text])
     try:
-        proc = subprocess.Popen([sys.executable, "-c", QUEUE_PY, str(LOCK_FILE), "sh", "-c", command],
+        proc = subprocess.Popen([sys.executable, "-c", QUEUE_PY, str(LOCK_FILE), desktop.shell(), "-c", command],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, start_new_session=True)
+                                stderr=subprocess.DEVNULL, **DETACHED)
     except OSError:
         return False
     _reap(proc)

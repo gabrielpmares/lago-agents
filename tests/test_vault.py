@@ -69,6 +69,7 @@ class VaultTests(unittest.TestCase):
         with self.assertRaises(vault.VaultError):
             vault.remove("a", project="demo")
 
+    @support.unix_only
     def test_shell_quoting(self):
         self.assertEqual(vault._shell_quote("it's"), "'it'\\''s'")
         value = 'a b $HOME `id` "q" \'s'

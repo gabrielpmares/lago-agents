@@ -357,17 +357,20 @@ class CompanyTailnetTests(unittest.TestCase):
         finally:
             conn.close()
 
+    @support.unix_only
     def test_only_your_user_can_open_the_socket(self):
         import stat
         self.assertEqual(stat.S_IMODE(self.socket.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE(self.socket.parent.stat().st_mode), 0o700)
         self.assertIn("web-bridge.js", self.page({"Host": "lago-box.acme.ts.net"}))  # your own programs: you
 
+    @support.unix_only
     def test_visitors_are_who_tailscale_says(self):
         page = self.page({"Host": "lago-box.acme.ts.net", "Tailscale-User-Login": "Dee@Acme.com", "Tailscale-User-Name": "Dee"})
         self.assertIn("Ask to Join", page)
         self.assertIn("dee@acme.com", page)
 
+    @support.unix_only
     def test_the_owners_company_login_is_the_owner(self):
         company.add_owner_login("sam@acme-company.com")
         self.assertTrue(company.is_owner("sam@acme-company.com"))

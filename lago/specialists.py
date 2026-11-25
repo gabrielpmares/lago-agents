@@ -29,7 +29,6 @@ catalog/agents/<id>.md, and its exam is catalog/tests/<id>.json.
 """
 
 import contextlib
-import fcntl
 import json
 import logging
 import os
@@ -43,6 +42,7 @@ import agentdefs
 import attachments
 import config_store
 import evals
+import filelock
 import hub
 import swarm
 import team
@@ -79,7 +79,7 @@ def _locked():
     """One change at a time, across the app and the scheduler service."""
     DIR.mkdir(parents=True, exist_ok=True)
     with _lock, open(DIR / ".lock", "w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        filelock.lock(handle)
         yield
 
 
@@ -725,7 +725,7 @@ def _live(sid):
 
 # What you asked, then this, then how to read the files and work the case.
 BRIEF_MARK = "\n\n---\n[For the specialist]\n"
-FILE_LINE = re.compile(r"^\[File: (/[^\]\n]+)\]$", re.M)
+FILE_LINE = re.compile(r"^\[File: ((?:/|[A-Za-z]:\\)[^\]\n]+)\]$", re.M)
 CASE_METHOD = """This is a case study. The human has to solve it and also understand it well \
 enough to explain every step themselves (to an examiner, an interviewer or a client), so \
 teach it, don't just answer it.

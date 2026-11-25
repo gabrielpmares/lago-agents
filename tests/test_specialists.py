@@ -11,6 +11,7 @@ import support
 
 import agentdefs
 import config_store
+import desktop
 import evals
 import hub
 import specialists
@@ -243,7 +244,7 @@ class SpecialistTests(unittest.TestCase):
         prompt = team._system_prompt(config_store.load(), tutor, definition)
         self.assertIn("your own conversation", prompt)
         self.assertIn(knowledge, prompt)
-        self.assertIn(f"Read(/{knowledge}/**)", team._settings(definition)["permissions"]["allow"])
+        self.assertIn(f"Read(/{desktop.rule_path(knowledge)}/**)", team._settings(definition)["permissions"]["allow"])
         self.assertEqual([q["question"] for q in specialists.conversation(sid)], ["When do I use Service Bus topics?"])
 
     def test_a_case_study_keeps_its_files_and_asks_for_a_walkthrough(self):
@@ -290,7 +291,7 @@ class SpecialistTests(unittest.TestCase):
     def test_only_folders_under_specialists_are_knowledge(self):
         self.assertEqual(agentdefs.knowledge_dir({"knowledge": "../agents"}), "")
         self.assertEqual(agentdefs.knowledge_dir({"knowledge": ""}), "")
-        self.assertTrue(agentdefs.knowledge_dir({"knowledge": "x/knowledge"}).endswith("specialists/x/knowledge"))
+        self.assertTrue(Path(agentdefs.knowledge_dir({"knowledge": "x/knowledge"})).as_posix().endswith("specialists/x/knowledge"))
         with self.assertRaises(team.TeamError):
             specialists.read_note("nobody", "../specialist.json")
 

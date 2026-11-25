@@ -161,6 +161,8 @@ def shell_files(command, cwd):
             args.append(word)
             i += 1
         def at(path, here=here):
+            if os.name == "nt":  # Git Bash's /c/Users
+                path = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", path)
             return here / Path(path).expanduser()
         name = Path(args[0]).name if args else ""
         if name == "tee" or (name in ("sed", "perl") and any(re.fullmatch(r"-[a-zA-Z]*i.*", a) for a in args[1:])):
@@ -297,7 +299,7 @@ def _tree(folder):
     for top, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
         rel = Path(top).relative_to(folder)
-        found += [str(rel / n) if str(rel) != "." else n for n in sorted(names)]
+        found += [(rel / n).as_posix() if str(rel) != "." else n for n in sorted(names)]
         if len(found) > MAX_TREE:
             break
     return found
@@ -317,12 +319,13 @@ def files(config, project, hours=24, now=None, with_tree=True):
         return {"folder": str(folder), "repo_prefix": "", "files": [], "more": 0, "touched": {}, "missing": True}
     root = changes.repo_root(folder)
     root = Path(root).resolve() if root else None
-    prefix = str(folder.relative_to(root.resolve())) if root and folder.is_relative_to(root.resolve()) else ""
+    prefix = folder.relative_to(root.resolve()).as_posix() if root and folder.is_relative_to(root.resolve()) else ""
     prefix = "" if prefix == "." else prefix
     now = now or time.time()
     _ensure()
     tools = READS + EDITS
-    places = list(dict.fromkeys([f"{given}/%", f"{folder}/%"])) + (["%/.worktrees/%"] if root else [])
+    places = list(dict.fromkeys([f"{given}{os.sep}%", f"{folder}{os.sep}%", f"{folder.as_posix()}/%"])) \
+        + (["%.worktrees%"] if root else [])
     with hub.connect() as conn:
         rows = conn.execute(f"SELECT agent_id, tool, subject, at FROM tool_calls WHERE at > ? AND tool IN ({','.join('?' * len(tools))}) "
                             f"AND ({' OR '.join(['subject LIKE ?'] * len(places))}) ORDER BY at DESC",
@@ -335,13 +338,13 @@ def files(config, project, hours=24, now=None, with_tree=True):
             continue
         path = path.resolve()
         if root and path.is_relative_to(root / ".worktrees"):
-            match = WORKTREE.match(str(path.relative_to(root)))
+            match = WORKTREE.match(path.relative_to(root).as_posix())
             inside = match and Path(match.group(2))
             if not inside or (prefix and not inside.is_relative_to(prefix)):
                 continue
-            rel, branch = str(inside.relative_to(prefix) if prefix else inside), f"lago/{match.group(1)}"
+            rel, branch = (inside.relative_to(prefix) if prefix else inside).as_posix(), f"lago/{match.group(1)}"
         elif path.is_relative_to(folder):
-            rel = str(path.relative_to(folder))
+            rel = path.relative_to(folder).as_posix()
         else:
             continue
         agent = config["agents"].get(row["agent_id"]) or {}

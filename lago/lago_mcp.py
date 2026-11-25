@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import activity  # noqa: E402
 import config_store  # noqa: E402
+from detach import DETACHED, outliving  # noqa: E402
 import desktop  # noqa: E402
 import features  # noqa: E402
 import hub  # noqa: E402
@@ -944,8 +945,8 @@ def _sleep_later(agent_id, seconds=5):
     code = (f"import sys, time; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); "
             f"time.sleep({seconds}); import hub, team; "
             f"hub.open_tasks_for({agent_id!r}) or team.stop({agent_id!r})")
-    subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    subprocess.Popen(outliving([sys.executable, "-c", code]), stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **DETACHED)
 
 
 def tool_my_tasks():
@@ -1130,7 +1131,7 @@ def tool_open_setup_terminal(command, why):
         argv = desktop.terminal_argv(" ".join(runner.attach_argv(session)))
         if not argv:
             raise OSError("no terminal app found")
-        subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(argv, **DETACHED, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         shown = "A terminal window opened on their screen"
     except OSError:
         shown = f"Couldn't open a window: they can attach with `{' '.join(runner.attach_argv(session))}`"

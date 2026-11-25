@@ -19,6 +19,7 @@ from pathlib import Path
 
 import activity
 import config_store
+import desktop
 
 DRAFTS_DIR = config_store.STATE_DIR / "skill-drafts"
 SKILLS_DIR = config_store.DATA_DIR / "claude-skills"
@@ -214,7 +215,7 @@ def install_from(skill_dir, repo, commit, path=""):
     (target / ".source.json").write_text(json.dumps({"repo": repo, "commit": commit, "path": path,
                                                      "needs": needs}, indent=2))
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(target)
+    desktop.link(link, target)
     activity.log(activity.actor(), "skill.installed", f"{name} from {repo}@{commit[:10]}")
     return name
 
@@ -246,7 +247,7 @@ def decide(draft_id, approve):
     shutil.copytree(DRAFTS_DIR / str(draft_id) / "skill", target)
     (target / ".source.json").write_text(json.dumps({k: meta[k] for k in ("repo", "commit", "path")}, indent=2))
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(target)
+    desktop.link(link, target)
     meta["status"] = "installed"
     _save(meta)
     activity.log(activity.actor(), "skill.installed", f"{meta['name']} from {meta['repo']}@{meta['commit'][:10]}")

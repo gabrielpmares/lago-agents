@@ -1,5 +1,5 @@
-"""Lago Agents without GTK (macOS, or `lago-agents --browser`): the same app, served to a
-window on this computer.
+"""Lago Agents without GTK (macOS, Windows through WSL, or `lago-agents --browser`): the same
+app, served to a window on this computer.
 
 A small HTTP server on 127.0.0.1 serves ui/ and answers the page's calls (POST /v1/call), the
 way the GTK window's script handler does. Agents' terminals are real terminals in the page:
@@ -21,19 +21,18 @@ the host alone. Without a proxy secret (trying the container on your own compute
 ?t= secret as above, printed when it starts.
 """
 
-import fcntl
 import hashlib
 import hmac
 import json
 import os
-import pty
+import queue
 import secrets
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
-import termios
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -45,6 +44,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config_store  # noqa: E402
 import desktop  # noqa: E402
 import runner  # noqa: E402
+
+if sys.platform == "win32":
+    import win_pty  # noqa: E402
+else:
+    import fcntl  # noqa: E402
+    import pty  # noqa: E402
+    import termios  # noqa: E402
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 STATE_FILE = config_store.STATE_DIR / "app-server.json"
@@ -118,6 +124,19 @@ class Terminal:
     def write(self, data):
         os.write(self.fd, data)
 
+    def read(self, connection):
+        """What the terminal shows next; None when it's quiet, b"" once it's over: the session
+        ended, or the page that's watching (its `connection`) went away."""
+        ready, _, _ = select.select([self.fd, connection], [], [], 30)
+        if connection in ready and not connection.recv(1, socket.MSG_PEEK):
+            return b""
+        if self.fd not in ready:
+            return None
+        try:
+            return os.read(self.fd, 65536)
+        except OSError:  # tmux detached or the session ended
+            return b""
+
     def close(self):
         """Detach: the agent keeps running in tmux."""
         try:
@@ -129,6 +148,50 @@ class Terminal:
         except OSError:
             pass
         threading.Thread(target=self.proc.wait, daemon=True).start()  # collect it when it exits
+
+
+class WindowsTerminal:
+    """The same on Windows, in a ConPTY pseudo-terminal."""
+
+    def __init__(self, agent_id, cols, rows):
+        self.agent_id = agent_id
+        self.id = secrets.token_hex(8)
+        env = {**runner._env(), "TERM": "xterm-256color"}
+        self.pty = win_pty.Pty(runner.attach_argv(agent_id), *self._size(cols, rows), cwd=Path.home(), env=env)
+        self.output = queue.Queue()
+        threading.Thread(target=self._pump, daemon=True).start()
+        self.last_seen = time.time()
+
+    @staticmethod
+    def _size(cols, rows):
+        return max(20, min(int(cols), 500)), max(5, min(int(rows), 300))
+
+    def _pump(self):
+        while True:
+            data = self.pty.read()
+            self.output.put(data)
+            if not data:
+                return
+
+    def resize(self, cols, rows):
+        self.pty.resize(*self._size(cols, rows))
+
+    def write(self, data):
+        self.pty.write(data)
+
+    def read(self, connection):
+        try:
+            return self.output.get(timeout=1)
+        except queue.Empty:  # select() can't wait for a pseudo-terminal there: ask about the page now and then
+            ready, _, _ = select.select([connection], [], [], 0)
+            return b"" if ready and not connection.recv(1, socket.MSG_PEEK) else None
+
+    def close(self):
+        self.pty.close()
+
+
+if sys.platform == "win32":
+    Terminal = WindowsTerminal
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -267,17 +330,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             while True:
-                ready, _, _ = select.select([term.fd, self.connection], [], [], 30)
-                if self.connection in ready:
-                    import socket
-                    if not self.connection.recv(1, socket.MSG_PEEK):  # the page went away
-                        break
-                if term.fd not in ready:
+                data = term.read(self.connection)
+                if data is None:
                     continue
-                try:
-                    data = os.read(term.fd, 65536)
-                except OSError:  # tmux detached or the session ended
-                    break
                 if not data:
                     break
                 self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
@@ -307,6 +362,10 @@ class Server(ThreadingHTTPServer):
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}", *(h.strip().lower() for h in hosts if h.strip())}
 
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # the page went away
+            super().handle_error(request, client_address)
+
     @property
     def url(self):
         return f"http://127.0.0.1:{self.server_address[1]}/?t={self.token}"
@@ -321,7 +380,8 @@ def _running():
     """The server another copy of the app already runs: (url) or None."""
     try:
         info = json.loads(STATE_FILE.read_text())
-        os.kill(int(info["pid"]), 0)
+        if not desktop.process_alive(int(info["pid"])):
+            return None
     except (OSError, ValueError, KeyError):
         return None
     import urllib.request
@@ -356,12 +416,14 @@ def serve(start_view="", open_window=True):
             _stop(server)
         return server
     threading.Thread(target=server.serve_forever, name="app-server", daemon=True).start()
+    desktop.wsl_keep_alive()  # on Windows: agents keep working once the window closes
+    blocks = False
     try:
-        desktop.app_window(url)  # returns when the window closes (or at once, for a browser tab)
+        blocks = desktop.app_window(url)  # returns when the window closes (or at once, for a browser tab)
     finally:
-        if desktop.WINDOW_BLOCKS:
+        if blocks:
             _stop(server)
-    if not desktop.WINDOW_BLOCKS:  # a browser tab: keep serving until you quit (Ctrl+C)
+    if not blocks:  # a browser tab: keep serving until you quit (Ctrl+C)
         print(f"Lago Agents is open in your browser. Keep this running; Ctrl+C quits.\n{url}", flush=True)
         try:
             while True:
@@ -399,6 +461,7 @@ def _stop(server):
 
 
 if __name__ == "__main__":
+    config_store.utf8_mode()
     if config_store.HOSTED:
         serve_hosted()
         sys.exit()

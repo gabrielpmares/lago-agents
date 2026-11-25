@@ -27,6 +27,7 @@ import accounts  # noqa: E402
 import activity  # noqa: E402
 import budgets  # noqa: E402
 import config_store  # noqa: E402
+from detach import DETACHED, outliving  # noqa: E402
 import diagnostics  # noqa: E402
 import hub  # noqa: E402
 import live  # noqa: E402
@@ -68,17 +69,17 @@ def pump_later():
 
 def _detached(flag):
     """Run this script with `flag` in its own session, so it outlives the agent's tmux."""
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), flag],
+    subprocess.Popen(outliving([sys.executable, str(Path(__file__).resolve()), flag]),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, start_new_session=True)
+                     stderr=subprocess.DEVNULL, **DETACHED)
 
 
 def fail_over(agent_id):
     """The agent's turn ended on a limit error. If /usage confirms its account is out (not a
     short rate limit), move to an account with room and resume the agent there."""
-    import fcntl
+    import filelock
     with open(hub.STATE_DIR / "failover.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # agents hitting the limit together switch once
+        filelock.lock(lock)  # agents hitting the limit together switch once
         account = hub.get_state(agent_id).get("account") or accounts.MAIN
         try:
             report = accounts.usage(account, refresh=True)

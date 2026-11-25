@@ -26,6 +26,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_store import STATE_DIR  # noqa: E402
+import desktop  # noqa: E402
+from detach import DETACHED  # noqa: E402
 
 PLAYWRIGHT_MCP = "@playwright/mcp@0.0.83"
 BROWSERS = Path.home() / ".cache" / "ms-playwright"
@@ -72,11 +74,11 @@ def mcp(run_dir):
                                 "--remote-debugging-address=127.0.0.1", f"--user-data-dir={profile}",
                                 f"--window-size={VIEWPORT}", "--no-first-run", "--no-default-browser-check",
                                 "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True)
+                               **DETACHED)
     live = folder / "live.json"
     server = None
     # Claude Code ends its MCP servers with a signal: clean up then too, not only on a normal end.
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM), signal.SIGINT):
         signal.signal(sig, lambda *_: sys.exit(0))
     try:
         for _ in range(100):
@@ -109,8 +111,9 @@ def _live(agent_id):
     except (OSError, ValueError):
         return None
     try:
-        os.kill(info["pid"], 0)
-    except (OSError, KeyError):
+        if not desktop.process_alive(info["pid"]):
+            return None
+    except (KeyError, ValueError):
         return None
     return info
 
