@@ -6,7 +6,9 @@ Linux. This server holds the part that follows you between them.
 - **Sign-in** is by email. The app asks for a 6-digit code, the server emails it through
   [Resend](https://resend.com), and the code is swapped for a token that stays on that
   computer. Codes last 15 minutes and allow 5 tries. You can ask for 5 an hour per email
-  and 20 an hour per address. An account can have up to 20 computers, and any of them can
+  and 20 an hour per address. After 10 wrong codes in a day the email can't sign in on a
+  new computer until the day is over (computers already signed in carry on), so a code
+  can't be guessed. Only Cloudflare can reach the server, so the address isn't made up. An account can have up to 20 computers, and any of them can
   sign out another (a lost laptop).
 - **What syncs** is text, as records: a key, JSON and when it changed. The newest change of
   each record wins.

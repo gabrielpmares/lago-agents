@@ -56,6 +56,7 @@ log = logging.getLogger("lago_sync")
 MB = 1024 * 1024
 CODE_LIFETIME = 15 * 60
 CODE_ATTEMPTS = 5
+WRONG_CODES_PER_DAY = 10  # then the email can't sign in anywhere new until the day is over
 CODES_PER_EMAIL_PER_HOUR = 5
 CODES_PER_IP_PER_HOUR = 20
 PUSHES_PER_ACCOUNT_PER_HOUR = 1200
@@ -84,6 +85,11 @@ CREATE TABLE IF NOT EXISTS codes (
     code_hash TEXT NOT NULL,
     expires REAL NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS wrong_codes (
+    email TEXT PRIMARY KEY,  -- wrong codes typed for it, counted across codes: a new code
+    since REAL NOT NULL,     -- doesn't start the count again, and a restart doesn't forgive
+    count INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY,     -- shown to the account, to sign one computer out
@@ -172,6 +178,23 @@ class Database:
     def next_seq(self, db) -> int:
         db.execute("INSERT INTO counters VALUES ('seq', 1) ON CONFLICT (name) DO UPDATE SET value = value + 1")
         return db.execute("SELECT value FROM counters WHERE name = 'seq'").fetchone()[0]
+
+
+def locked_out(db, email: str) -> bool:
+    """Too many wrong codes for this email in the last day: no sign-ins until it's over."""
+    row = db.execute("SELECT since, count FROM wrong_codes WHERE email = ?", (email,)).fetchone()
+    return row is not None and row["since"] > time.time() - 86400 and row["count"] >= WRONG_CODES_PER_DAY
+
+
+def count_wrong_code(db, email: str) -> None:
+    now = time.time()
+    db.execute("INSERT INTO wrong_codes VALUES (?, ?, 1) ON CONFLICT (email) DO UPDATE SET"
+               " count = CASE WHEN since > ? THEN count + 1 ELSE 1 END,"
+               " since = CASE WHEN since > ? THEN since ELSE ? END",
+               (email, now, now - 86400, now - 86400, now))
+
+
+LOCKED_OUT = "Too many wrong codes for this email today. Try again tomorrow."
 
 
 def quota_of(db, account_id: int) -> int:
@@ -279,9 +302,9 @@ def create_app(folder: Path | None = None) -> FastAPI:
     app.state.database = database
 
     def client_ip(request: Request) -> str:
-        # Behind Cloudflare and nginx, the visitor's address arrives in a header.
-        return (request.headers.get("cf-connecting-ip") or request.headers.get("x-real-ip")
-                or (request.client.host if request.client else "unknown"))
+        # nginx sets X-Real-IP to the visitor's address, taking it from Cloudflare's header only
+        # when the connection really comes from Cloudflare (deploy/nginx-lago-sync.conf).
+        return request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
 
     def device(authorization: str = Header(default="")) -> dict:
         """The signed-in computer: {"id", "account_id"}."""
@@ -315,7 +338,10 @@ def create_app(folder: Path | None = None) -> FastAPI:
             raise HTTPException(429, "Too many codes asked for. Wait a while and try again.")
         code = f"{secrets.randbelow(1_000_000):06d}"
         with database.transaction() as db:
+            if locked_out(db, email):
+                raise HTTPException(429, LOCKED_OUT)
             db.execute("DELETE FROM codes WHERE expires < ?", (time.time(),))
+            db.execute("DELETE FROM wrong_codes WHERE since < ?", (time.time() - 86400,))
             db.execute("INSERT OR REPLACE INTO codes VALUES (?, ?, ?, 0)",
                        (email, _hash(f"{email}:{code}"), time.time() + CODE_LIFETIME))
         send_code(email, code)
@@ -325,6 +351,8 @@ def create_app(folder: Path | None = None) -> FastAPI:
     def verify(body: VerifyBody):
         email, code = body.email.strip().lower(), "".join(body.code.split())
         with database.transaction() as db:
+            if locked_out(db, email):
+                raise HTTPException(429, LOCKED_OUT)
             row = db.execute("SELECT * FROM codes WHERE email = ?", (email,)).fetchone()
             if row is None or row["expires"] < time.time() or row["attempts"] >= CODE_ATTEMPTS:
                 raise HTTPException(400, "That code has expired. Ask for a new one.")
@@ -332,11 +360,18 @@ def create_app(folder: Path | None = None) -> FastAPI:
             if not right:
                 # Counted before refusing: an error inside the transaction would roll it back.
                 db.execute("UPDATE codes SET attempts = attempts + 1 WHERE email = ?", (email,))
+                count_wrong_code(db, email)
+                if locked_out(db, email):
+                    db.execute("DELETE FROM codes WHERE email = ?", (email,))
+                    right = None  # that was the last guess today
+        if right is None:
+            raise HTTPException(429, LOCKED_OUT)
         if not right:
             raise HTTPException(400, "That code isn't right. Check the email and try again.")
         with database.transaction() as db:
             if db.execute("DELETE FROM codes WHERE email = ? AND code_hash = ?", (email, row["code_hash"])).rowcount == 0:
                 raise HTTPException(400, "That code has expired. Ask for a new one.")
+            db.execute("DELETE FROM wrong_codes WHERE email = ?", (email,))
             db.execute("INSERT OR IGNORE INTO accounts (email, created) VALUES (?, ?)", (email, time.time()))
             account_id = db.execute("SELECT id FROM accounts WHERE email = ?", (email,)).fetchone()["id"]
             has_data = db.execute("SELECT 1 FROM records WHERE account_id = ? AND data IS NOT NULL LIMIT 1",

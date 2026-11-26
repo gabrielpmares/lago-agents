@@ -63,6 +63,46 @@ class SyncServerTests(unittest.TestCase):
         self.assertEqual(late.status_code, 400)
         self.assertIn("expired", late.json()["detail"])
 
+    def guess_wrong(self, email, times):
+        """Wrong codes for `email`, asking for a new code whenever one runs out."""
+        answers = []
+        for n in range(times):
+            if n % sync.CODE_ATTEMPTS == 0:
+                self.client.post("/auth/start", json={"email": email})
+            wrong = "000000" if self.sent[email] != "000000" else "111111"
+            answers.append(self.client.post("/auth/verify", json={"email": email, "code": wrong}))
+        return answers
+
+    def test_wrong_codes_lock_the_email_for_a_day(self):
+        answers = self.guess_wrong("me@example.com", sync.WRONG_CODES_PER_DAY)
+        self.assertEqual([a.status_code for a in answers[:-1]], [400] * (sync.WRONG_CODES_PER_DAY - 1))
+        self.assertEqual(answers[-1].status_code, 429)
+        # Locked: no new code is sent, and the last one sent no longer works.
+        last = self.sent["me@example.com"]
+        self.assertEqual(self.client.post("/auth/start", json={"email": "me@example.com"}).status_code, 429)
+        self.assertEqual(self.sent["me@example.com"], last)
+        self.assertEqual(self.client.post("/auth/verify", json={"email": "me@example.com", "code": last}).status_code, 429)
+        # Other emails, and computers already signed in, carry on.
+        self.sign_in("you@example.com")
+        # A restart doesn't forgive, but the next day does.
+        self.client = TestClient(sync.create_app(Path(self.folder.name)))
+        self.assertEqual(self.client.post("/auth/start", json={"email": "me@example.com"}).status_code, 429)
+        later = time.time() + 86400 + 1
+        with mock.patch.object(sync.time, "time", return_value=later):
+            self.sign_in()
+
+    def test_signing_in_clears_the_wrong_codes(self):
+        self.guess_wrong("me@example.com", sync.WRONG_CODES_PER_DAY - 1)
+        self.sign_in()
+        self.assertEqual([a.status_code for a in self.guess_wrong("me@example.com", sync.WRONG_CODES_PER_DAY - 1)],
+                         [400] * (sync.WRONG_CODES_PER_DAY - 1))
+
+    def test_a_made_up_cloudflare_header_isnt_believed(self):
+        for n in range(sync.CODES_PER_IP_PER_HOUR):
+            self.client.post("/auth/start", json={"email": f"a{n}@example.com"}, headers={"CF-Connecting-IP": f"10.0.0.{n}"})
+        answer = self.client.post("/auth/start", json={"email": "b@example.com"}, headers={"CF-Connecting-IP": "10.0.1.1"})
+        self.assertEqual(answer.status_code, 429)
+
     def test_codes_are_rate_limited_per_email(self):
         for _ in range(sync.CODES_PER_EMAIL_PER_HOUR):
             self.client.post("/auth/start", json={"email": "me@example.com"})

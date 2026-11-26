@@ -30,6 +30,18 @@ systemctl daemon-reload
 systemctl enable --now lago-sync
 systemctl restart lago-sync
 
+# Cloudflare's addresses, for nginx-lago-sync.conf: only they may connect, and only their
+# CF-Connecting-IP is believed. Kept as they were if Cloudflare can't be reached.
+ranges=$(curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4 && echo && curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6) || ranges=""
+ranges=$(printf '%s\n' "$ranges" | grep -E '^[0-9a-fA-F:.]+/[0-9]+$' || true)
+if [ "$(printf '%s\n' "$ranges" | grep -c /)" -ge 10 ]; then
+    printf '%s\n' "$ranges" | sed 's/.*/& 1;/' > /etc/nginx/cloudflare-geo.conf
+    printf '%s\n' "$ranges" | sed 's/.*/set_real_ip_from &;/' > /etc/nginx/cloudflare-realip.conf
+elif [ ! -f /etc/nginx/cloudflare-geo.conf ]; then
+    echo "Couldn't get Cloudflare's addresses from cloudflare.com/ips; run this again." >&2
+    exit 1
+fi
+
 cp deploy/nginx-lago-sync.conf /etc/nginx/sites-available/lago-sync
 ln -sf /etc/nginx/sites-available/lago-sync /etc/nginx/sites-enabled/lago-sync
 nginx -t
