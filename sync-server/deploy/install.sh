@@ -47,5 +47,9 @@ ln -sf /etc/nginx/sites-available/lago-sync /etc/nginx/sites-enabled/lago-sync
 nginx -t
 systemctl reload nginx
 
-sleep 1
-curl -fsS http://127.0.0.1:8011/health && echo " <- lago-sync is up"
+for _ in $(seq 20); do  # it takes a few seconds to start
+    curl -fsS http://127.0.0.1:8011/health 2>/dev/null && echo " <- lago-sync is up" && exit 0
+    sleep 1
+done
+echo "lago-sync didn't answer: journalctl -u lago-sync" >&2
+exit 1
