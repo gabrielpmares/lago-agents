@@ -58,10 +58,13 @@ SWITCH_AT = 95         # % of a limit at which new sessions move to another acco
 EXHAUSTED = 99         # % at which an account counts as out
 ALERT_KEY = "account-alert"
 ALERT_REPEAT = 1800    # the same alert isn't raised again within this many seconds
-# "Oct 19, 8:50pm (Europe/Berlin)", "8:50pm (Europe/Berlin)", "Oct 22, 5am (Europe/Berlin)"
-RESETS = re.compile(r"^(?:([A-Za-z]{3})[a-z]* (\d{1,2}),? (?:at )?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)"
+# "Oct 19, 8:50pm (Europe/Berlin)", "8:50pm (Europe/Berlin)", "Oct 22, 5am (Europe/Berlin)",
+# "Jan 2, 2027, 3am (Europe/Berlin)"
+RESETS = re.compile(r"^(?:([A-Za-z]{3})[a-z]* (\d{1,2}),? (?:(\d{4}),? )?(?:at )?)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)"
                     r"(?: \(([^)]+)\))?$", re.IGNORECASE)
-LIMIT_LINE = re.compile(r"^Current (session|week)(?: \((.+?)\))?: (\d+)% used(?: · resets (.+))?$")
+# Newer Claude Code puts how far into the window you are ("3m of 5h", "day 5 of 7") before the reset.
+LIMIT_LINE = re.compile(r"^Current (session|week)(?: \((.+?)\))?: (\d+)% used"
+                        r"(?: · (?!resets )[^·]+?)*(?: · resets (.+))?$")
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 TOKEN_SLOT = "lago-accounts"   # the keyring "project" account tokens live under
 TOKEN_SHAPE = re.compile(r"^sk-ant-oat\d*-[A-Za-z0-9_-]{20,}$")
@@ -477,7 +480,7 @@ def resets_at(text, now=None):
     match = RESETS.match((text or "").strip())
     if not match:
         return None
-    month, day, hour, minute, half, zone = match.groups()
+    month, day, year, hour, minute, half, zone = match.groups()
     try:
         tz = ZoneInfo(zone) if zone else None
     except (KeyError, ValueError):
@@ -487,10 +490,11 @@ def resets_at(text, now=None):
     moment = now.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
     if month:
         try:
-            moment = moment.replace(month=datetime.strptime(month.title(), "%b").month, day=int(day))
+            moment = moment.replace(year=int(year or moment.year), day=int(day),
+                                    month=datetime.strptime(month.title(), "%b").month)
         except ValueError:
             return None
-        if moment < now - timedelta(days=180):  # December's reading of a January date
+        if not year and moment < now - timedelta(days=180):  # December's reading of a January date
             moment = moment.replace(year=moment.year + 1)
     elif moment < now - timedelta(minutes=5):
         moment += timedelta(days=1)

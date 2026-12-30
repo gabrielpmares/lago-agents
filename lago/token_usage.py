@@ -26,12 +26,17 @@ TOKEN_KINDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_
 # (model id prefix, input, output, cache read). Cache writes cost 1.25x input. Plans don't
 # bill this way, but it weighs models and cache use the way their limits do. First match
 # wins, so a longer prefix goes before a shorter one; unknown models count as Opus.
-PRICES = (("claude-fable-5-1", 10.0, 50.0, 0.25), ("claude-mythos", 10.0, 50.0, 0.25),
-          ("claude-fable", 10.0, 50.0, 1.0), ("claude-opus-5-5", 4.0, 20.0, 0.2),
-          ("claude-opus", 5.0, 25.0, 0.5), ("claude-sonnet-5", 2.0, 10.0, 0.2),
+OPUS = ("claude-opus-5-6", 4.0, 20.0, 0.2)
+PRICES = (("claude-fable-5-2", 8.0, 40.0, 0.2), ("claude-mythos-5-2", 8.0, 40.0, 0.2),
+          ("claude-fable-5-1", 10.0, 50.0, 0.25), ("claude-mythos", 10.0, 50.0, 0.25),
+          ("claude-fable", 10.0, 50.0, 1.0), OPUS, ("claude-opus-5-5", 4.0, 20.0, 0.2),
+          ("claude-opus", 5.0, 25.0, 0.5), ("claude-sonnet-5-6", 2.0, 10.0, 0.1),
+          ("claude-sonnet-5-5", 2.0, 10.0, 0.1), ("claude-sonnet-5", 2.0, 10.0, 0.2),
           ("claude-sonnet", 3.0, 15.0, 0.3), ("claude-haiku-5", 0.1, 0.5, 0.01),
           ("claude-haiku", 1.0, 5.0, 0.1))
 CACHE_WRITE_RATE = 1.25
+# Haiku 5.5 costs five times as much for a call whose whole prompt is over 100,000 tokens.
+LONG_PROMPT_MODEL, LONG_PROMPT, LONG_PROMPT_RATE = "claude-haiku-5", 100_000, 5
 
 
 def empty():
@@ -93,9 +98,12 @@ def messages(path):
 
 def cost(usage, model):
     """Dollars one API call's `usage` would cost on `model` at API prices."""
-    price = next((p for p in PRICES if (model or "").startswith(p[0])), PRICES[3])
+    price = next((p for p in PRICES if (model or "").startswith(p[0])), OPUS)
     _, per_input, per_output, per_cache_read = price
-    return ((usage.get("input_tokens") or 0) * per_input
+    prompt = sum(usage.get(kind) or 0 for kind in TOKEN_KINDS if kind != "output_tokens")
+    long = (model or "").startswith(LONG_PROMPT_MODEL) and prompt > LONG_PROMPT
+    return (LONG_PROMPT_RATE if long else 1) * (
+            (usage.get("input_tokens") or 0) * per_input
             + (usage.get("cache_creation_input_tokens") or 0) * per_input * CACHE_WRITE_RATE
             + (usage.get("cache_read_input_tokens") or 0) * per_cache_read
             + (usage.get("output_tokens") or 0) * per_output) / 1_000_000

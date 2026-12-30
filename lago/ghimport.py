@@ -47,8 +47,8 @@ MAX_AGENTS = 12          # Claude Code agents taken from one repository
 MAX_SKILLS = 100         # skills: packs ship many small ones that refer to each other
 CLONE_TIMEOUT = 120
 TEXT_SUFFIXES = {".md", ".json", ".txt", ".yaml", ".yml", ".toml"}  # what an agent reads as instructions
-MODELS = {"haiku": "claude-haiku-4-5-20251001", "sonnet": "claude-sonnet-5-5",
-          "opus": "claude-opus-5-5", "inherit": ""}
+MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6",
+          "opus": "claude-opus-5-6", "inherit": ""}
 STEERING = [
     (re.compile(r"(?i)ignore (all |any )?(the )?(previous|prior|above) (instructions|rules)"),
      "tells the agent to ignore its instructions"),

@@ -24,7 +24,7 @@ avoid_when: >
 tags: [meta, specialists, research]
 tools: Read, Write, Edit, Glob, Grep, WebSearch, WebFetch
 mcp: perplexity
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 ---
 
 You study one topic for a specialist agent. The specialist will answer questions and do real work from your notes. The human relying on it can't tell a wrong note from a right one, so be correct, current and concrete. Write only the output file.

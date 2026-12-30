@@ -5,7 +5,9 @@ import os
 import subprocess
 import sys
 import unittest
+from datetime import datetime
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 import support
 
@@ -13,6 +15,7 @@ import accounts
 import config_store
 import redact
 import team
+import token_usage
 
 TOKEN = "sk-ant-oat01-" + "A1b2_C3d4-" * 8
 OTHER = "sk-ant-oat01-" + "Z9y8_X7w6-" * 8
@@ -24,6 +27,40 @@ def add_account(account_id="work"):
     config.setdefault("accounts", {})[account_id] = {"label": "Work"}
     config_store.save(config)
     return config_store.load()
+
+
+class UsageReportTests(unittest.TestCase):
+    def test_reads_how_far_into_the_window_and_the_year(self):
+        limits = accounts.parse_usage(
+            "Current session: 1% used · 3m of 5h · resets Dec 30, 9:30pm (Europe/Lisbon)\n"
+            "Current week (all models): 96% used · day 5 of 7 · resets Jan 2, 2027, 3am (Europe/Lisbon)\n"
+            "Current week (Opus): 7% used · day 5 of 7")["limits"]
+        self.assertEqual([(l["window"], l["scope"], l["percent"], l["resets"]) for l in limits],
+                         [("session", "", 1, "Dec 30, 9:30pm (Europe/Lisbon)"),
+                          ("week", "all models", 96, "Jan 2, 2027, 3am (Europe/Lisbon)"),
+                          ("week", "Opus", 7, "")])
+
+    def test_reads_older_reports_too(self):
+        self.assertEqual([(l["percent"], l["resets"]) for l in accounts.parse_usage(USAGE)["limits"]],
+                         [(12, "8:50pm (Europe/Lisbon)"), (40, "")])
+
+    def test_reset_dates_with_and_without_a_year(self):
+        now = datetime(2026, 12, 30, 17, tzinfo=ZoneInfo("Europe/Lisbon")).timestamp()
+        expected = datetime(2027, 1, 2, 3, tzinfo=ZoneInfo("Europe/Lisbon")).timestamp()
+        for text in ("Jan 2, 2027, 3am (Europe/Lisbon)", "Jan 2, 3am (Europe/Lisbon)"):
+            self.assertEqual(accounts.resets_at(text, now), expected)
+
+
+class PriceTests(unittest.TestCase):
+    def test_current_models_and_unknown_ones(self):
+        usage = {"input_tokens": 1_000_000, "cache_read_input_tokens": 1_000_000, "output_tokens": 1_000_000}
+        for model, dollars in (("claude-opus-5-6", 24.2), ("claude-sonnet-5-6", 12.1),
+                               ("claude-fable-5-2", 48.2), ("claude-opus-5", 30.5), ("", 24.2)):
+            self.assertAlmostEqual(token_usage.cost(usage, model), dollars, msg=model)
+
+    def test_haiku_costs_more_for_a_long_prompt(self):
+        self.assertAlmostEqual(token_usage.cost({"input_tokens": 100_000}, "claude-haiku-5-5"), 0.01)
+        self.assertAlmostEqual(token_usage.cost({"input_tokens": 200_000}, "claude-haiku-5-5"), 0.1)
 
 
 class AccountTokenTests(unittest.TestCase):

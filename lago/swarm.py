@@ -803,7 +803,7 @@ def _trust(folder):
 # ---------------------------------------------------------------- one agent, one task (Lago)
 
 # "Certain" runs move an agent one model tier up: accuracy over cost.
-CERTAIN_MODELS = (("haiku", "claude-sonnet-5-5"), ("sonnet", "claude-opus-5-5"))
+CERTAIN_MODELS = (("haiku", "claude-sonnet-5-6"), ("sonnet", "claude-opus-5-6"))
 
 
 def certain_model(model):
@@ -811,7 +811,7 @@ def certain_model(model):
     for tier, stronger in CERTAIN_MODELS:
         if tier in (model or "").lower():
             return stronger
-    return model or "claude-sonnet-5-5"
+    return model or "claude-sonnet-5-6"
 
 
 def run_agent(catalog_id, task, project_id="", folder="", inputs=None, unrestricted=False,
